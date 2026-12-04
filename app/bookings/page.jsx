@@ -1,7 +1,7 @@
 /** @format */
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -10,56 +10,85 @@ import {
   Clock,
   CreditCard,
   KeyRound,
+  Loader2,
   Lock,
   MessageSquare,
+  RefreshCw,
   Smartphone,
   Trash2,
   Wifi,
   X,
 } from "lucide-react";
-import { useAuthUser } from "@/app/lib/authClient";
+import { getAuthHeaders, useAuthUser } from "@/app/lib/authClient";
+import { useCurrency } from "@/app/lib/currencyClient";
 import Avatar from "@/app/Components/Avatar";
+
+function formatMethodLabel(method) {
+  switch (method) {
+    case "mpesa":
+      return "M-Pesa";
+    case "card":
+      return "Card";
+    default:
+      return method ? String(method) : "Card";
+  }
+}
 
 export default function ClientBookingsPage() {
   const { user, isAuthenticated, hydrated } = useAuthUser();
+  const { formatPrice, usdToKesRate } = useCurrency();
   const [bookings, setBookings] = useState([]);
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState({ type: "", text: "" });
   const [payTarget, setPayTarget] = useState(null);
-  const [payMethod, setPayMethod] = useState("card");
-  const [payDetail, setPayDetail] = useState("4242 4242 4242 4242");
+  const [payMethod, setPayMethod] = useState("mpesa");
+  const [payDetail, setPayDetail] = useState("");
+  const [cardExpiry, setCardExpiry] = useState("");
+  const [cardCvc, setCardCvc] = useState("");
+  const [cardGatewayConfigured, setCardGatewayConfigured] = useState(false);
   const [paying, setPaying] = useState(false);
+  const [awaitingSettlement, setAwaitingSettlement] = useState(null);
+  const [checkingLive, setCheckingLive] = useState(false);
 
-  const loadBookings = async () => {
-    try {
-      setLoading(true);
-      const emailParam = user?.email
-        ? `?guestEmail=${encodeURIComponent(user.email)}&includeAccess=true`
-        : "?includeAccess=true";
-      const payParam = user?.email
-        ? `?guestEmail=${encodeURIComponent(user.email)}`
-        : "";
-      const [bkRes, payRes] = await Promise.all([
-        fetch(`/api/bookings${emailParam}`),
-        fetch(`/api/payments${payParam}`),
-      ]);
-      const [bkData, payData] = await Promise.all([
-        bkRes.ok ? bkRes.json() : [],
-        payRes.ok ? payRes.json() : [],
-      ]);
-      const filtered = (Array.isArray(bkData) ? bkData : []).filter(
-        (b) => !b.isBlocked
-      );
-      setBookings(filtered);
-      setPayments(Array.isArray(payData) ? payData : []);
-    } catch (err) {
-      console.error("Failed loading bookings:", err);
-      setMessage({ type: "error", text: "Unable to load your bookings." });
-    } finally {
-      setLoading(false);
-    }
-  };
+  const loadBookings = useCallback(
+    async (silent = false) => {
+      try {
+        if (!silent) setLoading(true);
+        const emailParam = user?.email
+          ? `?guestEmail=${encodeURIComponent(user.email)}&includeAccess=true`
+          : "?includeAccess=true";
+        const payParam = user?.email
+          ? `?guestEmail=${encodeURIComponent(user.email)}`
+          : "";
+        const authHeaders = getAuthHeaders();
+        const [bkRes, payRes, gwRes] = await Promise.all([
+          fetch(`/api/bookings${emailParam}`, { headers: authHeaders }),
+          fetch(`/api/payments${payParam}`, { headers: authHeaders }),
+          fetch("/api/payments/status?gateways=true"),
+        ]);
+        const [bkData, payData, gwData] = await Promise.all([
+          bkRes.ok ? bkRes.json() : [],
+          payRes.ok ? payRes.json() : [],
+          gwRes.ok ? gwRes.json() : null,
+        ]);
+        const filtered = (Array.isArray(bkData) ? bkData : []).filter(
+          (b) => !b.isBlocked
+        );
+        setBookings(filtered);
+        setPayments(Array.isArray(payData) ? payData : []);
+        setCardGatewayConfigured(Boolean(gwData?.gateways?.card?.configured));
+      } catch (err) {
+        console.error("Failed loading bookings:", err);
+        if (!silent) {
+          setMessage({ type: "error", text: "Unable to load your bookings." });
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [user?.email]
+  );
 
   useEffect(() => {
     if (hydrated && isAuthenticated) {
@@ -67,14 +96,109 @@ export default function ClientBookingsPage() {
     } else if (hydrated) {
       setLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hydrated, isAuthenticated, user?.email]);
+  }, [hydrated, isAuthenticated, loadBookings]);
+
+  const hasPendingOrUnapproved = bookings.some((bk) => {
+    const payment = payments.find((p) => p.bookingId === bk._id);
+    const payStatus = payment?.status || bk.paymentStatus || "paid";
+    const isApproved = Boolean(bk.hostApproved || payment?.hostApproved);
+    return payStatus === "pending" || (payStatus === "paid" && !isApproved);
+  });
+
+  useEffect(() => {
+    if (!hydrated || !isAuthenticated || !hasPendingOrUnapproved) return;
+    const timer = setInterval(() => loadBookings(true), 5000);
+    return () => clearInterval(timer);
+  }, [hydrated, isAuthenticated, hasPendingOrUnapproved, loadBookings]);
+
+  useEffect(() => {
+    if (!awaitingSettlement?.paymentId) return;
+    const es = new EventSource(
+      `/api/payments/stream?paymentId=${encodeURIComponent(
+        awaitingSettlement.paymentId
+      )}`
+    );
+
+    const handleStatusEvent = (evt) => {
+      try {
+        const payload = JSON.parse(evt.data);
+        if (payload?.status === "paid") {
+          setMessage({
+            type: "success",
+            text: `Real-time payment confirmed for ${awaitingSettlement.roomName}! Check-in keybox & Wi-Fi details are unlocked below.`,
+          });
+          setAwaitingSettlement(null);
+          setPayTarget(null);
+          loadBookings(true);
+          es.close();
+        } else if (payload?.status === "failed") {
+          setMessage({
+            type: "error",
+            text:
+              payload?.payment?.failureReason ||
+              "Payment was declined or cancelled. You can retry anytime.",
+          });
+          setAwaitingSettlement(null);
+          es.close();
+        }
+      } catch {
+        // Ignore malformed SSE event
+      }
+    };
+
+    es.addEventListener("status", handleStatusEvent);
+    es.onerror = () => {
+      es.close();
+    };
+
+    return () => {
+      es.removeEventListener("status", handleStatusEvent);
+      es.close();
+    };
+  }, [awaitingSettlement?.paymentId, awaitingSettlement?.roomName, loadBookings]);
+
+  const handleCheckSettlementNow = async () => {
+    if (!awaitingSettlement?.paymentId) return;
+    setCheckingLive(true);
+    try {
+      const res = await fetch(
+        `/api/payments/status?paymentId=${encodeURIComponent(
+          awaitingSettlement.paymentId
+        )}`
+      );
+      const data = await res.json();
+      if (data?.payment?.status === "paid") {
+        setMessage({
+          type: "success",
+          text: `Real-time payment confirmed for ${awaitingSettlement.roomName}! Keybox & Wi-Fi details are unlocked below.`,
+        });
+        setAwaitingSettlement(null);
+        setPayTarget(null);
+        await loadBookings(true);
+      } else if (data?.payment?.status === "failed") {
+        setMessage({
+          type: "error",
+          text:
+            data.payment.failureReason ||
+            "Payment failed or was cancelled. Please try again.",
+        });
+        setAwaitingSettlement(null);
+      }
+    } catch {
+      // Keep waiting cleanly
+    } finally {
+      setCheckingLive(false);
+    }
+  };
 
   const handleCancel = async (id) => {
     try {
       const res = await fetch("/api/bookings", {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({ id }),
       });
       const data = await res.json();
@@ -95,31 +219,92 @@ export default function ClientBookingsPage() {
     if (!payTarget) return;
     setPaying(true);
     try {
-      const digits = payDetail.replace(/\D/g, "");
-      const res = await fetch("/api/payments", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+      const existingPayment = payments.find(
+        (p) => p.bookingId === payTarget._id
+      );
+
+      if (payMethod === "mpesa") {
+        const initRes = await fetch("/api/payments/initiate", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...getAuthHeaders(),
+          },
+          body: JSON.stringify({
+            paymentId: existingPayment?._id,
+            bookingId: payTarget._id,
+            method: "mpesa",
+            phoneNumber: payDetail.trim(),
+          }),
+        });
+        const initData = await initRes.json();
+        if (initRes.ok && initData.success) {
+          setAwaitingSettlement({
+            paymentId: initData.payment?._id || existingPayment?._id,
+            bookingId: payTarget._id,
+            roomName: payTarget.roomName,
+            totalPrice: payTarget.totalPrice,
+            chargedCurrency: initData.chargedCurrency || "KES",
+            chargedAmount:
+              initData.chargedAmount ||
+              Math.max(
+                1,
+                Math.round(Number(payTarget.totalPrice || 0) * usdToKesRate)
+              ),
+            exchangeRate: initData.exchangeRate || usdToKesRate,
+            reference:
+              initData.payment?.reference ||
+              existingPayment?.reference ||
+              "Pending",
+            method: "mpesa",
+            gatewayMode: initData.gatewayMode,
+            instructions: initData.instructions,
+          });
+          await loadBookings(true);
+        } else {
+          setMessage({
+            type: "error",
+            text: initData.msg || "Unable to start M-Pesa STK Push.",
+          });
+        }
+        return;
+      }
+
+      const initRes = await fetch("/api/payments/initiate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({
+          paymentId: existingPayment?._id,
           bookingId: payTarget._id,
-          action: "mark_paid",
-          method: payMethod,
-          last4: digits.slice(-4) || "4242",
+          method: "card",
+          cardNumber: payDetail.trim(),
+          cardExpiry: cardExpiry.trim(),
+          cardCvc: cardCvc.trim(),
         }),
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setMessage({
-          type: "success",
-          text: `Payment recorded for ${payTarget.roomName}. Once verified by the host, your keybox & Wi-Fi credentials will appear here.`,
-        });
-        setPayTarget(null);
-        await loadBookings();
-      } else {
+      const initData = await initRes.json();
+      if (!initRes.ok || !initData.success) {
         setMessage({
           type: "error",
-          text: data.msg || "Unable to complete payment.",
+          text: initData.msg || "Unable to process card payment.",
         });
+        return;
       }
+
+      if (initData.checkoutUrl) {
+        window.location.assign(initData.checkoutUrl);
+        return;
+      }
+
+      setMessage({
+        type: "success",
+        text: `Card payment received for ${payTarget.roomName}. Once verified by the host, your keybox & Wi-Fi credentials will appear here.`,
+      });
+      setPayTarget(null);
+      await loadBookings(true);
     } catch {
       setMessage({ type: "error", text: "Network error processing payment." });
     } finally {
@@ -249,7 +434,7 @@ export default function ClientBookingsPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-xs font-medium text-sky-700">
-                        {bk.apartmentName || "SherryHomes Residence"}
+                        {bk.apartmentName || "TavaniHomes Residence"}
                       </p>
                       <h2 className="text-lg font-semibold text-slate-900">
                         {bk.roomName}
@@ -257,8 +442,14 @@ export default function ClientBookingsPage() {
                     </div>
                     <div className="text-right">
                       <p className="text-base font-semibold text-slate-900 tabular-nums">
-                        ${bk.totalPrice || payment?.amount || 0}
+                        {formatPrice(bk.totalPrice || payment?.amount || 0)}
                       </p>
+                      {payment?.chargedCurrency === "KES" &&
+                        Number(payment?.chargedAmount) > 0 && (
+                          <p className="text-[11px] font-medium text-slate-500 tabular-nums">
+                            KSh {Number(payment.chargedAmount).toLocaleString()}
+                          </p>
+                        )}
                       <p
                         className={`text-xs font-semibold capitalize ${
                           payStatus === "paid" && isApproved
@@ -307,6 +498,22 @@ export default function ClientBookingsPage() {
                       <>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono">{payment.reference}</span>
+                      </>
+                    )}
+                    {(payment?.method || bk.paymentMethod) && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {formatMethodLabel(payment?.method || bk.paymentMethod)}
+                        </span>
+                      </>
+                    )}
+                    {payment?.externalTransactionId && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono text-emerald-700">
+                          {payment.externalTransactionId}
+                        </span>
                       </>
                     )}
                   </div>
@@ -376,7 +583,17 @@ export default function ClientBookingsPage() {
                         type="button"
                         onClick={() => {
                           setPayTarget(bk);
-                          setPayMethod("card");
+                          setAwaitingSettlement(null);
+                          const currentMethod =
+                            payment?.method === "card" ? "card" : "mpesa";
+                          setPayMethod(currentMethod);
+                          setPayDetail(
+                            currentMethod === "mpesa"
+                              ? payment?.payerPhone || ""
+                              : ""
+                          );
+                          setCardExpiry("");
+                          setCardCvc("");
                         }}
                         className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-sky-700">
                         <CreditCard className="h-3.5 w-3.5" />
@@ -412,77 +629,237 @@ export default function ClientBookingsPage() {
                   Settle Booking Invoice
                 </p>
                 <h3 className="font-display text-xl font-semibold text-slate-900">
-                  {payTarget.roomName} · ${payTarget.totalPrice}
+                  {payTarget.roomName} · {formatPrice(payTarget.totalPrice)}
                 </h3>
               </div>
               <button
                 type="button"
-                onClick={() => setPayTarget(null)}
+                onClick={() => {
+                  setPayTarget(null);
+                  setAwaitingSettlement(null);
+                }}
+                aria-label="Close payment modal"
                 className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-sky-200 text-slate-600">
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <form onSubmit={handleCompletePayment} className="space-y-4">
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPayMethod("card");
-                    setPayDetail("4242 4242 4242 4242");
-                  }}
-                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold ${
-                    payMethod === "card"
-                      ? "border-sky-600 bg-sky-50 text-sky-800"
-                      : "border-sky-200 text-slate-700"
-                  }`}>
-                  <CreditCard className="h-4 w-4" />
-                  <span>Card</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPayMethod("mpesa");
-                    setPayDetail("+254 712 345 678");
-                  }}
-                  className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold ${
-                    payMethod === "mpesa"
-                      ? "border-sky-600 bg-sky-50 text-sky-800"
-                      : "border-sky-200 text-slate-700"
-                  }`}>
-                  <Smartphone className="h-4 w-4" />
-                  <span>M-Pesa</span>
-                </button>
-              </div>
+            {awaitingSettlement ? (
+              <div className="space-y-4">
+                <div className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50/70 p-4">
+                  {awaitingSettlement.gatewayMode === "live" ? (
+                    <Loader2 className="mt-0.5 h-5 w-5 shrink-0 animate-spin text-sky-700" />
+                  ) : (
+                    <Clock className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+                  )}
+                  <div className="space-y-1 text-xs">
+                    <p className="font-semibold text-slate-900">
+                      {formatMethodLabel(awaitingSettlement.method)} ·{" "}
+                      <span className="font-mono">
+                        {awaitingSettlement.reference}
+                      </span>
+                    </p>
+                    <p className="text-slate-700">
+                      {awaitingSettlement.instructions}
+                    </p>
+                  </div>
+                </div>
 
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-700">
-                  {payMethod === "card" ? "Card number" : "M-Pesa number"}
-                </label>
-                <input
-                  type="text"
-                  value={payDetail}
-                  onChange={(e) => setPayDetail(e.target.value)}
-                  className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 text-sm text-slate-900"
-                  required
-                />
+                <div className="flex flex-wrap justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayTarget(null);
+                      setAwaitingSettlement(null);
+                    }}
+                    className="min-h-[42px] rounded-xl border border-sky-200 px-4 py-2 text-xs font-semibold text-slate-700">
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCheckSettlementNow}
+                    disabled={checkingLive}
+                    className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${
+                        checkingLive ? "animate-spin" : ""
+                      }`}
+                    />
+                    <span>
+                      {checkingLive ? "Checking..." : "Check status now"}
+                    </span>
+                  </button>
+                </div>
               </div>
+            ) : (
+              <form onSubmit={handleCompletePayment} className="space-y-4">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayMethod("mpesa");
+                      setPayDetail("");
+                    }}
+                    className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold ${
+                      payMethod === "mpesa"
+                        ? "border-sky-600 bg-sky-50 text-sky-800"
+                        : "border-sky-200 text-slate-700"
+                    }`}>
+                    <Smartphone className="h-4 w-4" />
+                    <span>M-Pesa</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayMethod("card");
+                      setPayDetail("");
+                    }}
+                    className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold ${
+                      payMethod === "card"
+                        ? "border-sky-600 bg-sky-50 text-sky-800"
+                        : "border-sky-200 text-slate-700"
+                    }`}>
+                    <CreditCard className="h-4 w-4" />
+                    <span>Card</span>
+                  </button>
+                </div>
 
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setPayTarget(null)}
-                  className="min-h-[42px] rounded-xl border border-sky-200 px-4 py-2 text-sm font-semibold text-slate-700">
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={paying}
-                  className="min-h-[42px] rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
-                  {paying ? "Processing..." : `Pay $${payTarget.totalPrice}`}
-                </button>
-              </div>
-            </form>
+                {payMethod === "mpesa" ? (
+                  <>
+                    <div className="space-y-1">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        M-Pesa mobile number
+                      </label>
+                      <input
+                        type="tel"
+                        value={payDetail}
+                        onChange={(e) => setPayDetail(e.target.value)}
+                        placeholder="+254 712 345 678"
+                        className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 text-sm text-slate-900"
+                        required
+                      />
+                    </div>
+                    <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3 py-2 text-xs text-sky-900">
+                      <span className="font-semibold">Charged in KES:</span>{" "}
+                      <span className="font-semibold tabular-nums">
+                        KSh{" "}
+                        {Math.max(
+                          1,
+                          Math.round(
+                            Number(payTarget.totalPrice || 0) * usdToKesRate
+                          )
+                        ).toLocaleString()}
+                      </span>{" "}
+                      <span className="text-slate-600 tabular-nums">
+                        (${payTarget.totalPrice} USD · 1 USD = {usdToKesRate}{" "}
+                        KES)
+                      </span>
+                    </div>
+                  </>
+                ) : cardGatewayConfigured ? (
+                  <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-3 text-xs text-slate-700">
+                    You will be redirected to our secure card checkout to
+                    complete payment for{" "}
+                    <strong className="text-slate-900">
+                      {formatPrice(payTarget.totalPrice)}
+                    </strong>
+                    .
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Card number
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPayDetail("4242 4242 4242 4242");
+                            setCardExpiry("12/28");
+                            setCardCvc("424");
+                          }}
+                          className="text-[11px] font-semibold text-sky-700 hover:underline">
+                          Use Visa test card
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        value={payDetail}
+                        onChange={(e) => setPayDetail(e.target.value)}
+                        placeholder="4242 4242 4242 4242"
+                        className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 font-mono text-sm text-slate-900"
+                        required
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="space-y-1">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          Expiry (MM/YY)
+                        </label>
+                        <input
+                          type="text"
+                          value={cardExpiry}
+                          onChange={(e) => setCardExpiry(e.target.value)}
+                          placeholder="12/28"
+                          maxLength={7}
+                          className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 font-mono text-sm text-slate-900"
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-xs font-semibold text-slate-700">
+                          CVC
+                        </label>
+                        <input
+                          type="password"
+                          inputMode="numeric"
+                          value={cardCvc}
+                          onChange={(e) => setCardCvc(e.target.value)}
+                          placeholder="424"
+                          maxLength={4}
+                          className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 font-mono text-sm text-slate-900"
+                          required
+                        />
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-500">
+                      Sandbox card mode active (only last 4 digits are saved).
+                    </p>
+                  </div>
+                )}
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPayTarget(null);
+                      setAwaitingSettlement(null);
+                    }}
+                    className="min-h-[42px] rounded-xl border border-sky-200 px-4 py-2 text-sm font-semibold text-slate-700">
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={paying}
+                    className="min-h-[42px] rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
+                    {paying
+                      ? "Processing..."
+                      : payMethod === "mpesa"
+                      ? `Send Push · KSh ${Math.max(
+                          1,
+                          Math.round(
+                            Number(payTarget.totalPrice || 0) * usdToKesRate
+                          )
+                        ).toLocaleString()}`
+                      : cardGatewayConfigured
+                      ? "Continue to Card Checkout"
+                      : `Pay ${formatPrice(payTarget.totalPrice)}`}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

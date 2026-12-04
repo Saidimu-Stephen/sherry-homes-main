@@ -2,13 +2,13 @@
 
 const globalForReset = globalThis;
 
-if (!globalForReset.__sherryResetTokens) {
-  globalForReset.__sherryResetTokens = new Map();
+if (!globalForReset.__tavaniResetTokens) {
+  globalForReset.__tavaniResetTokens = new Map();
 }
 
-if (!globalForReset.__sherryPasswordOverrides) {
-  globalForReset.__sherryPasswordOverrides = new Map();
+if (!globalForReset.__tavaniPasswordOverrides) {
+  globalForReset.__tavaniPasswordOverrides = new Map();
 }
 
-export const resetTokens = globalForReset.__sherryResetTokens;
-export const passwordOverrides = globalForReset.__sherryPasswordOverrides;
+export const resetTokens = globalForReset.__tavaniResetTokens;
+export const passwordOverrides = globalForReset.__tavaniPasswordOverrides;

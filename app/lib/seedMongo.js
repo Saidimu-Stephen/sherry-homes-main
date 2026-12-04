@@ -14,12 +14,12 @@ import Review from "@/app/models/review";
 const globalForSeed = globalThis;
 
 export async function ensureMongoSeeded() {
-  if (globalForSeed.__sherryMongoSeededV2) return;
-  if (globalForSeed.__sherryMongoSeedPromise) {
-    return globalForSeed.__sherryMongoSeedPromise;
+  if (globalForSeed.__tavaniMongoSeededV2) return;
+  if (globalForSeed.__tavaniMongoSeedPromise) {
+    return globalForSeed.__tavaniMongoSeedPromise;
   }
 
-  globalForSeed.__sherryMongoSeedPromise = (async () => {
+  globalForSeed.__tavaniMongoSeedPromise = (async () => {
     try {
       const seed = getStore();
 
@@ -42,12 +42,12 @@ export async function ensureMongoSeeded() {
             password: u.password,
           });
         } else if (u.role === "super_admin") {
-          exists.username = u.username;
-          exists.email = u.email.toLowerCase();
-          exists.firstName = u.firstName;
-          exists.lastName = u.lastName;
+          exists.username = exists.username || u.username;
+          exists.email = exists.email || u.email.toLowerCase();
+          exists.firstName = exists.firstName || u.firstName;
+          exists.lastName = exists.lastName || u.lastName;
           exists.role = "super_admin";
-          exists.password = u.password;
+          if (!exists.password) exists.password = u.password;
           if (!exists.avatar) exists.avatar = u.avatar;
           await exists.save();
         } else if (!exists.avatar && u.avatar) {
@@ -223,13 +223,13 @@ export async function ensureMongoSeeded() {
         }
       }
 
-      globalForSeed.__sherryMongoSeededV2 = true;
+      globalForSeed.__tavaniMongoSeededV2 = true;
     } catch (err) {
       console.warn("Mongo seed warning:", err.message);
     } finally {
-      globalForSeed.__sherryMongoSeedPromise = null;
+      globalForSeed.__tavaniMongoSeedPromise = null;
     }
   })();
 
-  return globalForSeed.__sherryMongoSeedPromise;
+  return globalForSeed.__tavaniMongoSeedPromise;
 }

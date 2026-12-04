@@ -2,6 +2,8 @@
 "use client";
 
 import React from "react";
+import Image from "next/image";
+import tavaniLogo from "@/src/assets/images/tavanihomes_logo_1796110358822.jpg";
 
 interface BrandLogoProps {
   size?: "sm" | "md" | "lg";
@@ -9,9 +11,9 @@ interface BrandLogoProps {
 }
 
 const SIZE_CLASSES = {
-  sm: "h-10 w-[84px]",
-  md: "h-12 w-[100px] sm:h-14 sm:w-[116px]",
-  lg: "h-16 w-[132px]",
+  sm: "h-9 w-[88px]",
+  md: "h-11 w-[108px] sm:h-12 sm:w-[118px]",
+  lg: "h-14 w-[138px]",
 };
 
 export default function BrandLogo({
@@ -23,10 +25,14 @@ export default function BrandLogo({
   return (
     <span
       className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden ${dims} ${className}`}>
-      <img
-        src="/assets/aistudio/image_2781b1e4.png"
-        alt="SherryHomes — Real Estate & Property Management"
-        className="h-full w-full scale-[1.95] object-contain object-center mix-blend-multiply select-none"
+      <Image
+        src={tavaniLogo}
+        alt="TavaniHomes — Real Estate & Property Management"
+        fill
+        priority
+        sizes="(max-width: 640px) 108px, 138px"
+        referrerPolicy="no-referrer"
+        className="object-contain object-center scale-[2.05] mix-blend-multiply select-none"
       />
     </span>
   );

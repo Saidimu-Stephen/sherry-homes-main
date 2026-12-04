@@ -4,37 +4,60 @@ import connectDB from "@/app/lib/mongodb";
 import { getStore } from "@/app/lib/store";
 import Payment from "@/app/models/payment";
 import Booking from "@/app/models/bookedDates";
+import { getRequestSessionUser, isHostOrAdmin } from "@/app/lib/serverAuth";
 import { NextResponse } from "next/server";
 
 export async function GET(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!sessionUser) {
+      return NextResponse.json(
+        { success: false, msg: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
     const { searchParams } = new URL(req.url);
-    const guestEmail = searchParams.get("guestEmail");
+    const requestedEmail = (searchParams.get("guestEmail") || "")
+      .trim()
+      .toLowerCase();
+    const isAdmin = isHostOrAdmin(sessionUser);
+    const effectiveEmail = isAdmin ? requestedEmail : sessionUser.email;
 
     const connected = await connectDB();
     if (!connected) {
       let payments = getStore().payments;
-      if (guestEmail) {
-        const lower = guestEmail.toLowerCase();
+      if (effectiveEmail) {
         payments = payments.filter(
-          (p) => (p.guestEmail || "").toLowerCase() === lower
+          (p) => (p.guestEmail || "").toLowerCase() === effectiveEmail
         );
       }
       return NextResponse.json(payments);
     }
 
     const query = {};
-    if (guestEmail) query.guestEmail = guestEmail.toLowerCase();
+    if (effectiveEmail) query.guestEmail = effectiveEmail;
     const payments = await Payment.find(query).sort({ createdAt: -1 });
     return NextResponse.json(payments);
   } catch (error) {
     console.error("Get payments error:", error);
-    return NextResponse.json(getStore().payments);
+    return NextResponse.json(
+      { success: false, msg: "Unable to load payments." },
+      { status: 500 }
+    );
   }
 }
 
 export async function PATCH(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!sessionUser) {
+      return NextResponse.json(
+        { success: false, msg: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
     const {
       paymentId,
       bookingId,
@@ -55,42 +78,82 @@ export async function PATCH(req) {
       );
     }
 
-    const nowIso = new Date().toISOString();
-    let updateFields = {};
+    const isAdmin = isHostOrAdmin(sessionUser);
+    if ((action === "approve" || action === "refund") && !isAdmin) {
+      return NextResponse.json(
+        {
+          success: false,
+          msg: "Host or Super Admin authorization is required for this action.",
+        },
+        { status: 403 }
+      );
+    }
 
-    if (action === "approve") {
-      updateFields = {
-        status: "paid",
-        hostApproved: true,
-        approvedBy,
-        approvedAt: nowIso,
-      };
-    } else if (action === "refund") {
-      updateFields = {
-        status: "refunded",
-        hostApproved: false,
-      };
-    } else {
-      // mark_paid (from guest payment or host manual confirmation)
-      updateFields = {
-        status: "paid",
-        hostApproved: Boolean(approveImmediately),
-        ...(approveImmediately ? { approvedBy, approvedAt: nowIso } : {}),
-        ...(method ? { method } : {}),
-        ...(last4 ? { last4 } : {}),
-      };
+    if (approveImmediately && !isAdmin) {
+      return NextResponse.json(
+        {
+          success: false,
+          msg: "Only hosts can immediately approve payment access.",
+        },
+        { status: 403 }
+      );
     }
 
     const connected = await connectDB();
 
     if (!connected) {
       const store = getStore();
-      let updatedPayment = null;
-      store.payments = store.payments.map((p) => {
-        if (
+      const target = store.payments.find(
+        (p) =>
           (paymentId && p._id === paymentId) ||
           (bookingId && p.bookingId === bookingId)
-        ) {
+      );
+      if (!target) {
+        return NextResponse.json(
+          { success: false, msg: "Payment record not found." },
+          { status: 404 }
+        );
+      }
+      if (
+        !isAdmin &&
+        (target.guestEmail || "").toLowerCase() !== sessionUser.email
+      ) {
+        return NextResponse.json(
+          { success: false, msg: "You do not have permission for this payment." },
+          { status: 403 }
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const approverName = approvedBy || sessionUser.name || sessionUser.username || "Host";
+      const safeApprove = isAdmin ? Boolean(approveImmediately) : false;
+
+      let updateFields = {};
+      if (action === "approve") {
+        updateFields = {
+          status: "paid",
+          hostApproved: true,
+          approvedBy: approverName,
+          approvedAt: nowIso,
+        };
+      } else if (action === "refund") {
+        updateFields = {
+          status: "refunded",
+          hostApproved: false,
+        };
+      } else {
+        updateFields = {
+          status: "paid",
+          hostApproved: safeApprove,
+          ...(safeApprove ? { approvedBy: approverName, approvedAt: nowIso } : {}),
+          ...(method ? { method } : {}),
+          ...(last4 ? { last4: String(last4).replace(/\D/g, "").slice(-4) } : {}),
+        };
+      }
+
+      let updatedPayment = null;
+      store.payments = store.payments.map((p) => {
+        if (p._id === target._id) {
           updatedPayment = { ...p, ...updateFields };
           return updatedPayment;
         }
@@ -117,13 +180,6 @@ export async function PATCH(req) {
         );
       }
 
-      if (!updatedPayment) {
-        return NextResponse.json(
-          { success: false, msg: "Payment record not found." },
-          { status: 404 }
-        );
-      }
-
       return NextResponse.json({
         success: true,
         msg:
@@ -131,25 +187,66 @@ export async function PATCH(req) {
             ? "Payment approved! Keybox & Wi-Fi details released to guest."
             : action === "refund"
             ? "Payment marked as refunded and access revoked."
-            : approveImmediately
+            : safeApprove
             ? "Payment confirmed & check-in access sent to guest."
             : "Payment submitted! Awaiting host verification to unlock check-in access.",
         data: updatedPayment,
       });
     }
 
-    const filter = paymentId ? { _id: paymentId } : { bookingId };
-    const updatedPayment = await Payment.findOneAndUpdate(filter, updateFields, {
-      new: true,
-    });
-    if (!updatedPayment) {
+    const filter = paymentId ? { _id: String(paymentId) } : { bookingId: String(bookingId) };
+    const existing = await Payment.findOne(filter);
+    if (!existing) {
       return NextResponse.json(
         { success: false, msg: "Payment record not found." },
         { status: 404 }
       );
     }
 
-    if (updatedPayment.bookingId) {
+    if (
+      !isAdmin &&
+      (existing.guestEmail || "").toLowerCase() !== sessionUser.email
+    ) {
+      return NextResponse.json(
+        { success: false, msg: "You do not have permission for this payment." },
+        { status: 403 }
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const approverName = approvedBy || sessionUser.name || sessionUser.username || "Host";
+    const safeApprove = isAdmin ? Boolean(approveImmediately) : false;
+
+    let updateFields = {};
+    if (action === "approve") {
+      updateFields = {
+        status: "paid",
+        hostApproved: true,
+        approvedBy: approverName,
+        approvedAt: nowIso,
+      };
+    } else if (action === "refund") {
+      updateFields = {
+        status: "refunded",
+        hostApproved: false,
+      };
+    } else {
+      updateFields = {
+        status: "paid",
+        hostApproved: safeApprove,
+        ...(safeApprove ? { approvedBy: approverName, approvedAt: nowIso } : {}),
+        ...(method ? { method } : {}),
+        ...(last4 ? { last4: String(last4).replace(/\D/g, "").slice(-4) } : {}),
+      };
+    }
+
+    const updatedPayment = await Payment.findByIdAndUpdate(
+      existing._id,
+      updateFields,
+      { new: true }
+    );
+
+    if (updatedPayment?.bookingId) {
       await Booking.findByIdAndUpdate(updatedPayment.bookingId, {
         paymentStatus: updateFields.status,
         hostApproved: Boolean(updateFields.hostApproved),
@@ -170,7 +267,7 @@ export async function PATCH(req) {
           ? "Payment approved! Keybox & Wi-Fi details released to guest."
           : action === "refund"
           ? "Payment marked as refunded and access revoked."
-          : approveImmediately
+          : safeApprove
           ? "Payment confirmed & check-in access sent to guest."
           : "Payment submitted! Awaiting host verification to unlock check-in access.",
       data: updatedPayment,

@@ -42,7 +42,7 @@ const bookingSchema = new mongoose.Schema(
     },
     paymentStatus: {
       type: String,
-      enum: ["paid", "pending", "refunded", "blocked"],
+      enum: ["paid", "pending", "failed", "refunded", "blocked"],
       default: "paid",
     },
     hostApproved: {
@@ -58,7 +58,7 @@ const bookingSchema = new mongoose.Schema(
     },
     paymentMethod: {
       type: String,
-      enum: ["card", "mpesa", "property", "host_block"],
+      enum: ["card", "mpesa", "airtel", "imbank", "property", "host_block"],
       default: "card",
     },
     isBlocked: {

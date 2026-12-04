@@ -21,6 +21,7 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [previewCode, setPreviewCode] = useState("");
+  const [emailSent, setEmailSent] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -52,8 +53,11 @@ export default function ForgotPasswordPage() {
       if (res.ok && data.success) {
         setIsSuccess(true);
         setStatusMessage(data.msg);
+        setEmailSent(Boolean(data.emailSent));
         if (data.previewCode) {
           setPreviewCode(data.previewCode);
+        } else {
+          setPreviewCode("");
         }
         setStep(2);
       } else {
@@ -132,8 +136,10 @@ export default function ForgotPasswordPage() {
         isCompleted
           ? "Your account credentials are up to date."
           : step === 1
-          ? "Enter the email linked to your SherryHomes account to receive a 6-digit verification code."
-          : `Enter the 6-digit code generated for ${email} and choose a new password.`
+          ? "Enter the email linked to your TavaniHomes account to receive a 6-digit verification code."
+          : emailSent
+          ? `Enter the 6-digit verification code emailed to ${email} and choose a new password.`
+          : `Enter the 6-digit verification code for ${email} and choose a new password.`
       }
       footerLink={{
         prompt: "Remembered your password?",

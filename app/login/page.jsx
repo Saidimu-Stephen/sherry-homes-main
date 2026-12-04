@@ -30,8 +30,8 @@ const Login = () => {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const nextPath = params.get("redirect");
-    if (nextPath && nextPath.startsWith("/")) {
+    const nextPath = (params.get("redirect") || "").trim();
+    if (nextPath.startsWith("/") && !nextPath.startsWith("//")) {
       setRedirectPath(nextPath);
     }
     if (params.get("reason") === "timeout") {
@@ -62,22 +62,35 @@ const Login = () => {
         body: JSON.stringify({ userName: userName.trim(), password }),
       });
 
-      const data = await response.json();
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
       const messageText = Array.isArray(data.msg)
         ? data.msg[0]
-        : data.msg || "Unable to sign in.";
+        : data.msg || "Invalid login credentials.";
 
       if (response.ok && data.success) {
         saveStoredAuth(data.token, data.userData);
         setIsSuccess(true);
-        setStatusMessage(messageText || "Signed in successfully. Redirecting...");
+        setStatusMessage("Signed in successfully. Redirecting...");
         setUsername("");
         setPassword("");
 
-        const target = redirectPath && redirectPath !== "/host" ? redirectPath : "/";
+        const target =
+          redirectPath && redirectPath !== "/host" ? redirectPath : "/";
+        router.push(target);
+        router.refresh();
         setTimeout(() => {
-          router.push(target);
-        }, 500);
+          if (
+            typeof window !== "undefined" &&
+            window.location.pathname === "/login"
+          ) {
+            window.location.assign(target);
+          }
+        }, 600);
       } else {
         setIsSuccess(false);
         setStatusMessage(messageText);
@@ -106,7 +119,7 @@ const Login = () => {
       title="Welcome back"
       subtitle="Sign in to book stays, settle invoices, unlock check-in guides, write reviews, or message hosts."
       footerLink={{
-        prompt: "New to SherryHomes?",
+        prompt: "New to TavaniHomes?",
         label: "Create an account",
         href: "/register",
       }}>

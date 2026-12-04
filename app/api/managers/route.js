@@ -6,6 +6,7 @@ import User from "@/app/models/users";
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import { getJwtSecret } from "@/app/lib/serverAuth";
 
 function verifySuperAdmin(req) {
   const authHeader = req.headers.get("authorization") || "";
@@ -14,10 +15,7 @@ function verifySuperAdmin(req) {
     : "";
   if (!token) return null;
   try {
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_SECRET || "your_secret_key"
-    );
+    const decoded = jwt.verify(token, getJwtSecret());
     if (
       decoded?.role === "super_admin" ||
       decoded?.email?.toLowerCase() === "stevensaidimu@gmail.com"

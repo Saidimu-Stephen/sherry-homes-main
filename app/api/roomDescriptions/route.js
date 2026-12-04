@@ -4,10 +4,19 @@ import mongoose from "mongoose";
 import connectDB from "@/app/lib/mongodb";
 import { getStore } from "@/app/lib/store";
 import Room from "../../models/roomDetails";
+import { getRequestSessionUser, isHostOrAdmin } from "@/app/lib/serverAuth";
 import { NextResponse } from "next/server";
 
 export async function POST(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!isHostOrAdmin(sessionUser)) {
+      return NextResponse.json(
+        { msg: "Host Studio authorization required.", success: false },
+        { status: sessionUser ? 403 : 401 }
+      );
+    }
+
     const { updatedFormData } = await req.json();
     if (!updatedFormData || !updatedFormData.roomName || !updatedFormData.nameOfApartment) {
       return NextResponse.json(
@@ -77,6 +86,14 @@ export async function POST(req) {
 
 export async function PATCH(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!isHostOrAdmin(sessionUser)) {
+      return NextResponse.json(
+        { msg: "Host Studio authorization required.", success: false },
+        { status: sessionUser ? 403 : 401 }
+      );
+    }
+
     const { id, updates } = await req.json();
     if (!id || !updates) {
       return NextResponse.json(
@@ -142,6 +159,14 @@ export async function PATCH(req) {
 
 export async function DELETE(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!isHostOrAdmin(sessionUser)) {
+      return NextResponse.json(
+        { msg: "Host Studio authorization required.", success: false },
+        { status: sessionUser ? 403 : 401 }
+      );
+    }
+
     const { id } = await req.json();
     if (!id) {
       return NextResponse.json(

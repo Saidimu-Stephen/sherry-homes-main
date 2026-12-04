@@ -28,7 +28,7 @@ const apartmentSchema = new Schema(
     wifiName: {
       type: String,
       trim: true,
-      default: "SherryHomes-Fiber-5G",
+      default: "TavaniHomes-Fiber-5G",
     },
     wifiPassword: {
       type: String,

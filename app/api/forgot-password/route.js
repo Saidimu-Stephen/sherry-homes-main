@@ -7,6 +7,35 @@ import { getStore } from "@/app/lib/store";
 import User from "@/app/models/users";
 import { resetTokens } from "@/app/lib/resetTokens";
 
+async function sendResetEmail({ to, code }) {
+  const apiKey = process.env.RESEND_API_KEY || "";
+  if (!apiKey) return { sent: false, reason: "not_configured" };
+
+  const from =
+    process.env.EMAIL_FROM || "TavaniHomes <onboarding@resend.dev>";
+
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from,
+      to: [to],
+      subject: "Your TavaniHomes password reset code",
+      text: `Use verification code ${code} to reset your TavaniHomes password. This code expires in 15 minutes.`,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    throw new Error(errText || "Email delivery failed.");
+  }
+
+  return { sent: true };
+}
+
 export async function POST(req) {
   try {
     const { email } = await req.json();
@@ -26,7 +55,7 @@ export async function POST(req) {
     let userExists = false;
 
     if (connected) {
-      const user = await User.findOne({ email: normalizedEmail });
+      const user = await User.findOne({ email: normalizedEmail }).select("_id");
       userExists = Boolean(user);
     } else {
       const user = getStore().users.find(
@@ -35,7 +64,28 @@ export async function POST(req) {
       userExists = Boolean(user);
     }
 
+    const isDev = process.env.NODE_ENV !== "production";
+    const hasEmailProvider = Boolean(process.env.RESEND_API_KEY);
+
+    if (!hasEmailProvider && !isDev) {
+      return NextResponse.json(
+        {
+          success: false,
+          msg: "Password reset email service is not configured yet. Ask an administrator to set RESEND_API_KEY.",
+        },
+        { status: 503 }
+      );
+    }
+
     if (!userExists) {
+      // Return generic success when email delivery is configured to prevent account enumeration
+      if (hasEmailProvider) {
+        return NextResponse.json({
+          success: true,
+          emailSent: true,
+          msg: "If an account exists for that email, a 6-digit reset code has been sent.",
+        });
+      }
       return NextResponse.json(
         {
           success: false,
@@ -51,11 +101,21 @@ export async function POST(req) {
       expiresAt: Date.now() + 15 * 60 * 1000,
     });
 
+    if (hasEmailProvider) {
+      await sendResetEmail({ to: normalizedEmail, code });
+      return NextResponse.json({
+        success: true,
+        emailSent: true,
+        msg: "A 6-digit verification code has been emailed to your address.",
+      });
+    }
+
+    // Development-only preview when no email provider is configured
     return NextResponse.json({
       success: true,
-      msg: "A 6-digit verification code has been generated for your account.",
+      emailSent: false,
+      msg: "Development mode (RESEND_API_KEY not set): use the local verification code below.",
       previewCode: code,
-      offlineMode: !connected,
     });
   } catch (error) {
     console.error("Forgot password error:", error);

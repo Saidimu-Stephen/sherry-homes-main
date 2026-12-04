@@ -18,12 +18,12 @@ const fraunces = Fraunces({
 });
 
 export const metadata: Metadata = {
-  title: "SherryHomes — Curated Apartment Stays & Hosting",
+  title: "TavaniHomes — Curated Apartment Stays & Hosting",
   description:
     "Browse curated apartment suites, check real-time availability calendars, manage payments, message hosts directly, and oversee future bookings.",
   icons: {
-    icon: "/assets/aistudio/image_2781b1e4.png",
-    apple: "/assets/aistudio/image_2781b1e4.png",
+    icon: "/images/tavanihomes-icon.png",
+    apple: "/images/tavanihomes-icon.png",
   },
 };
 
@@ -35,8 +35,11 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      suppressHydrationWarning
       className={`${plusJakarta.variable} ${fraunces.variable}`}>
-      <body className="min-h-screen bg-[#F4F8FC] text-slate-900 font-sans antialiased">
+      <body
+        suppressHydrationWarning
+        className="min-h-screen bg-[#F4F8FC] text-slate-900 font-sans antialiased">
         <MainLayout>{children}</MainLayout>
       </body>
     </html>

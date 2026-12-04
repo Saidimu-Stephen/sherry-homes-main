@@ -5,10 +5,19 @@ import { getStore } from "@/app/lib/store";
 import User from "@/app/models/users";
 import Booking from "@/app/models/bookedDates";
 import Conversation from "@/app/models/message";
+import { getRequestSessionUser, isHostOrAdmin } from "@/app/lib/serverAuth";
 import { NextResponse } from "next/server";
 
 export async function PATCH(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!sessionUser) {
+      return NextResponse.json(
+        { success: false, msg: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
     const { email, username, avatar, firstName, lastName } = await req.json();
     const cleanEmail = (email || "").trim().toLowerCase();
     const cleanUsername = (username || "").trim();
@@ -17,6 +26,17 @@ export async function PATCH(req) {
       return NextResponse.json(
         { success: false, msg: "User email or username is required." },
         { status: 400 }
+      );
+    }
+
+    const matchesSelf =
+      (cleanEmail && sessionUser.email === cleanEmail) ||
+      (cleanUsername &&
+        sessionUser.username.toLowerCase() === cleanUsername.toLowerCase());
+    if (!matchesSelf && !isHostOrAdmin(sessionUser)) {
+      return NextResponse.json(
+        { success: false, msg: "You can only update your own profile." },
+        { status: 403 }
       );
     }
 

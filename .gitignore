@@ -36,4 +36,6 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-.env
+# local chat upload assets & workspace metadata
+/public/assets/aistudio/
+/.aistudio/

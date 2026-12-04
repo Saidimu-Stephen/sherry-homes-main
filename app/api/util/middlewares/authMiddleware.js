@@ -1,6 +1,7 @@
 /** @format */
 
 import jwt from "jsonwebtoken";
+import { getJwtSecret } from "@/app/lib/serverAuth";
 
 const verifyToken = (req, res, next) => {
   const token = req.headers.authorization;
@@ -10,13 +11,10 @@ const verifyToken = (req, res, next) => {
   }
 
   try {
-    const decoded = jwt.verify(
-      token.split(" ")[1],
-      process.env.JWT_SECRET || "your_secret_key"
-    );
-    req.user = decoded.user;
+    const decoded = jwt.verify(token.split(" ")[1], getJwtSecret());
+    req.user = decoded.user || decoded;
     next();
-  } catch (err) {
+  } catch {
     return res.status(401).json({ msg: "Token is not valid" });
   }
 };

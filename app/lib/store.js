@@ -91,7 +91,7 @@ function createSeedStore() {
       wifiName: "Atelier-Fiber-Pro",
       wifiPassword: "KilimaniLoft88",
       hostName: "Grace Wanjiku",
-      hostEmail: "grace@sherryhomes.com",
+      hostEmail: "grace@tavanihomes.com",
       hostAvatar: "/images/avatars/manager-grace.jpg",
       createdAt: new Date().toISOString(),
     },
@@ -133,7 +133,7 @@ function createSeedStore() {
       wifiName: "Highland-Peak-5G",
       wifiPassword: "MtKenyaMorning!",
       hostName: "Grace Wanjiku",
-      hostEmail: "grace@sherryhomes.com",
+      hostEmail: "grace@tavanihomes.com",
       hostAvatar: "/images/avatars/manager-grace.jpg",
       createdAt: new Date().toISOString(),
     },
@@ -175,7 +175,7 @@ function createSeedStore() {
       wifiName: "Gigiri-Exec-5G",
       wifiPassword: "DiplomatStay#1",
       hostName: "Grace Wanjiku",
-      hostEmail: "grace@sherryhomes.com",
+      hostEmail: "grace@tavanihomes.com",
       hostAvatar: "/images/avatars/manager-grace.jpg",
       createdAt: new Date().toISOString(),
     },
@@ -399,7 +399,7 @@ function createSeedStore() {
         firstName: "Grace",
         lastName: "Wanjiku",
         username: "grace_mgr",
-        email: "grace@sherryhomes.com",
+        email: "grace@tavanihomes.com",
         phoneNumber: "+254 711 222 333",
         gender: "female",
         role: "manager",
@@ -498,9 +498,9 @@ function createSeedStore() {
         paymentStatus: "pending",
         hostApproved: false,
         approvedBy: "",
-        paymentMethod: "property",
+        paymentMethod: "mpesa",
         isBlocked: false,
-        notes: "Pay-on-arrival selected.",
+        notes: "M-Pesa payment pending guest PIN confirmation.",
         createdAt: new Date(Date.now() - 3600000 * 18).toISOString(),
       },
       {
@@ -539,7 +539,7 @@ function createSeedStore() {
         amount: 630,
         method: "card",
         last4: "4242",
-        reference: "SH-PAY-9041",
+        reference: "TH-PAY-9041",
         status: "paid",
         hostApproved: true,
         approvedBy: "Stephen Saidimu",
@@ -561,7 +561,7 @@ function createSeedStore() {
         amount: 985,
         method: "mpesa",
         last4: "8999",
-        reference: "SH-MPESA-9042",
+        reference: "TH-MPESA-9042",
         status: "paid",
         hostApproved: false,
         approvedBy: "",
@@ -580,9 +580,9 @@ function createSeedStore() {
         cleaningFee: 25,
         serviceFee: 20,
         amount: 325,
-        method: "property",
-        last4: "",
-        reference: "SH-PROP-9043",
+        method: "mpesa",
+        last4: "5678",
+        reference: "TH-MPESA-9043",
         status: "pending",
         hostApproved: false,
         approvedBy: "",
@@ -701,8 +701,8 @@ function createSeedStore() {
 }
 
 export function getStore() {
-  if (!globalForStore.__sherryStore) {
-    globalForStore.__sherryStore = createSeedStore();
+  if (!globalForStore.__tavaniStore) {
+    globalForStore.__tavaniStore = createSeedStore();
   }
-  return globalForStore.__sherryStore;
+  return globalForStore.__tavaniStore;
 }

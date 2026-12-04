@@ -30,7 +30,7 @@ export default function AuthShell({
         <div className="relative hidden overflow-hidden bg-slate-900 lg:col-span-6 lg:block">
           <Image
             src={suiteShowcase}
-            alt="Sunlit SherryHomes boutique apartment living suite overlooking a garden courtyard"
+            alt="Sunlit TavaniHomes boutique apartment living suite overlooking a garden courtyard"
             fill
             priority
             sizes="(min-width: 1024px) 50vw, 100vw"
@@ -42,7 +42,7 @@ export default function AuthShell({
             <div>
               <Link
                 href="/"
-                aria-label="SherryHomes Home"
+                aria-label="TavaniHomes Home"
                 className="inline-flex items-center rounded-xl bg-white/95 px-3 py-1.5 shadow-sm backdrop-blur-sm">
                 <BrandLogo size="md" />
               </Link>

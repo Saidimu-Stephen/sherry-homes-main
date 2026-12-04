@@ -1,11 +1,5 @@
 /** @format */
 
-const buffer = require("buffer");
-if (!buffer.SlowBuffer) buffer.SlowBuffer = buffer.Buffer;
-
-const { PHASE_DEVELOPMENT_SERVER } = require("next/constants");
-// ... rest of your next.config.js
-
 import connectDB from "@/app/lib/mongodb";
 import { getStore } from "@/app/lib/store";
 import { passwordOverrides } from "@/app/lib/resetTokens";
@@ -13,6 +7,7 @@ import User from "@/app/models/users";
 import { NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
+import { getJwtSecret } from "@/app/lib/serverAuth";
 
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -90,7 +85,7 @@ export async function POST(req) {
         username: user.username,
         role,
       },
-      process.env.JWT_SECRET || "your_secret_key",
+      getJwtSecret(),
       { expiresIn: "12h" }
     );
 

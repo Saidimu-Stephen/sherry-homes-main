@@ -11,7 +11,7 @@ import {
   Send,
   X,
 } from "lucide-react";
-import { useAuthUser } from "@/app/lib/authClient";
+import { getAuthHeaders, useAuthUser } from "@/app/lib/authClient";
 import Avatar from "@/app/Components/Avatar";
 
 export default function ClientMessagesPage() {
@@ -37,7 +37,7 @@ export default function ClientMessagesPage() {
           ? `?guestEmail=${encodeURIComponent(user.email)}`
           : "";
         const [msgRes, roomRes] = await Promise.all([
-          fetch(`/api/messages${query}`),
+          fetch(`/api/messages${query}`, { headers: getAuthHeaders() }),
           fetch("/api/getAvailableRooms"),
         ]);
         const [msgData, roomData] = await Promise.all([
@@ -81,7 +81,10 @@ export default function ClientMessagesPage() {
       try {
         await fetch("/api/messages", {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getAuthHeaders(),
+          },
           body: JSON.stringify({ threadId: thread._id, role: "guest" }),
         });
         setThreads((prev) =>
@@ -102,7 +105,10 @@ export default function ClientMessagesPage() {
     try {
       const res = await fetch("/api/messages", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({
           threadId: activeThread._id,
           senderRole: "guest",
@@ -132,13 +138,16 @@ export default function ClientMessagesPage() {
     try {
       const res = await fetch("/api/messages", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({
-          apartmentName: roomObj?.nameOfApartment || "SherryHomes Residence",
+          apartmentName: roomObj?.nameOfApartment || "TavaniHomes Residence",
           roomName: newRoomName,
           guestName: fullName || user?.username || "Guest",
           guestEmail:
-            user?.email || `${user?.username || "guest"}@sherryhomes.local`,
+            user?.email || `${user?.username || "guest"}@tavanihomes.local`,
           guestAvatar: user?.avatar || "",
           senderRole: "guest",
           senderName: fullName || user?.username || "Guest",

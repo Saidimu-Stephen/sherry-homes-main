@@ -129,7 +129,7 @@ export default function RegisterPage() {
   return (
     <AuthShell
       title="Create your account"
-      subtitle="Join SherryHomes to book stays, track payments, receive keybox & Wi-Fi guides, review, and message hosts."
+      subtitle="Join TavaniHomes to book stays, track payments, receive keybox & Wi-Fi guides, review, and message hosts."
       footerLink={{
         prompt: "Already have an account?",
         label: "Sign in",

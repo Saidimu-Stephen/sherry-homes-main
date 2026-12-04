@@ -3,12 +3,21 @@
 import connectDB from "@/app/lib/mongodb";
 import { getStore } from "@/app/lib/store";
 import mongoose from "mongoose";
+import { getRequestSessionUser, isHostOrAdmin } from "@/app/lib/serverAuth";
 import { NextResponse } from "next/server";
 import MainImage from "@/app/models/mainImageModel";
 import MinorImage from "../../models/minorImageModel";
 
 export async function POST(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!isHostOrAdmin(sessionUser)) {
+      return NextResponse.json(
+        { messages: ["Host Studio authorization required."] },
+        { status: sessionUser ? 403 : 401 }
+      );
+    }
+
     const { selectedRoomName, mainImage, minorImages } = await req.json();
     if (!selectedRoomName || !mainImage) {
       return NextResponse.json(

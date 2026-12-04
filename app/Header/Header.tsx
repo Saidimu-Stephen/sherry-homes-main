@@ -7,6 +7,8 @@ import { usePathname } from "next/navigation";
 import { Menu, X } from "lucide-react";
 import UserProfileWrapper from "../Components/UserProfileWrapper";
 import BrandLogo from "../Components/BrandLogo";
+import { useCurrency } from "@/app/lib/currencyClient";
+import { useAuthUser } from "@/app/lib/authClient";
 
 const NAV_LINKS = [
   { href: "/", label: "Explore Stays" },
@@ -17,6 +19,8 @@ const NAV_LINKS = [
 function Header() {
   const [isOpen, setIsOpen] = useState(false);
   const pathname = usePathname();
+  const { currency, setCurrency } = useCurrency();
+  const { isAuthenticated, hydrated } = useAuthUser();
 
   useEffect(() => {
     setIsOpen(false);
@@ -37,7 +41,7 @@ function Header() {
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6 lg:px-8">
         <Link
           href="/"
-          aria-label="SherryHomes Home"
+          aria-label="TavaniHomes Home"
           className="inline-flex items-center shrink-0 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-600">
           <BrandLogo size="md" />
         </Link>
@@ -63,6 +67,28 @@ function Header() {
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
+          <div
+            role="group"
+            aria-label="Display currency"
+            className="hidden sm:inline-flex items-center rounded-lg border border-sky-200 bg-sky-50/70 p-0.5 text-xs font-semibold">
+            {["USD", "KES"].map((code) => {
+              const active = currency === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => setCurrency(code)}
+                  aria-pressed={active}
+                  className={`min-h-[32px] rounded-md px-2.5 py-1 transition-colors ${
+                    active
+                      ? "bg-white text-sky-800 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}>
+                  {code}
+                </button>
+              );
+            })}
+          </div>
           <UserProfileWrapper />
           <button
             type="button"
@@ -98,12 +124,43 @@ function Header() {
                 </li>
               );
             })}
-            <li>
-              <Link
-                href="/register"
-                className="flex min-h-[44px] items-center rounded-lg px-3 py-2 text-sm font-medium text-sky-700 hover:bg-sky-50/70">
-                Create account
-              </Link>
+            {hydrated && !isAuthenticated && (
+              <li>
+                <Link
+                  href="/register"
+                  className="flex min-h-[44px] items-center rounded-lg px-3 py-2 text-sm font-medium text-sky-700 hover:bg-sky-50/70">
+                  Create account
+                </Link>
+              </li>
+            )}
+            <li className="pt-2 border-t border-sky-100">
+              <div className="flex items-center justify-between px-3 py-1.5">
+                <span className="text-xs font-semibold text-slate-600">
+                  Display Currency
+                </span>
+                <div
+                  role="group"
+                  aria-label="Mobile currency toggle"
+                  className="inline-flex items-center rounded-lg border border-sky-200 bg-sky-50/70 p-0.5 text-xs font-semibold">
+                  {["USD", "KES"].map((code) => {
+                    const active = currency === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => setCurrency(code)}
+                        aria-pressed={active}
+                        className={`min-h-[32px] rounded-md px-2.5 py-1 transition-colors ${
+                          active
+                            ? "bg-white text-sky-800 shadow-sm"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}>
+                        {code}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </li>
           </ul>
         </nav>

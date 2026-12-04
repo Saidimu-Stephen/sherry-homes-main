@@ -5,8 +5,19 @@ import { getStore, toDateKey } from "@/app/lib/store";
 import Booking from "../../models/bookedDates";
 import Payment from "../../models/payment";
 import ApartmentDetails from "../../models/apartment";
+import Room from "../../models/roomDetails";
+import {
+  convertUsdToKes,
+  getUsdToKesRate,
+  isCardConfigured,
+  validateCardInput,
+} from "@/app/lib/paymentGateways";
+import { getRequestSessionUser, isHostOrAdmin } from "@/app/lib/serverAuth";
 import { NextResponse } from "next/server";
 import mongoose from "mongoose";
+
+const CLEANING_FEE = 25;
+const SERVICE_FEE = 20;
 
 function buildRequestedDayKeys(checkInDate, checkOutDate, myBookingDates) {
   if (Array.isArray(myBookingDates) && myBookingDates.length > 0) {
@@ -25,6 +36,19 @@ function buildRequestedDayKeys(checkInDate, checkOutDate, myBookingDates) {
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
   return keys;
+}
+
+function toPublicCalendarBooking(raw) {
+  const b = typeof raw.toObject === "function" ? raw.toObject() : { ...raw };
+  return {
+    _id: b._id,
+    roomName: b.roomName,
+    apartmentName: b.apartmentName || "",
+    checkInDate: b.checkInDate,
+    checkOutDate: b.checkOutDate,
+    bookedDates: b.bookedDates || [],
+    isBlocked: Boolean(b.isBlocked),
+  };
 }
 
 function enrichBookingsWithAccess(bookings, apartments, includeAccess) {
@@ -53,7 +77,7 @@ function enrichBookingsWithAccess(bookings, apartments, includeAccess) {
               keyboxInstructions:
                 apt.keyboxInstructions ||
                 "Smart lockbox beside entrance door. Enter code + # to retrieve keycard.",
-              wifiName: apt.wifiName || "SherryHomes-Fiber-5G",
+              wifiName: apt.wifiName || "TavaniHomes-Fiber-5G",
               wifiPassword: apt.wifiPassword || "WelcomeStay2026",
               approvedBy: b.approvedBy || apt.hostName || "Stephen Saidimu",
             },
@@ -67,8 +91,25 @@ export async function GET(req) {
   try {
     const { searchParams } = new URL(req.url);
     const roomName = searchParams.get("roomName");
-    const guestEmail = searchParams.get("guestEmail");
+    const requestedEmail = (searchParams.get("guestEmail") || "")
+      .trim()
+      .toLowerCase();
     const includeAccess = searchParams.get("includeAccess") === "true";
+
+    const sessionUser = await getRequestSessionUser(req);
+    const isAdmin = isHostOrAdmin(sessionUser);
+
+    if ((includeAccess || requestedEmail) && !sessionUser) {
+      return NextResponse.json(
+        { success: false, msg: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const effectiveEmail =
+      !isAdmin && sessionUser && (includeAccess || requestedEmail)
+        ? sessionUser.email
+        : requestedEmail;
 
     const connected = await connectDB();
     if (!connected) {
@@ -77,11 +118,13 @@ export async function GET(req) {
       if (roomName) {
         list = list.filter((b) => b.roomName === roomName);
       }
-      if (guestEmail) {
-        const lower = guestEmail.toLowerCase();
+      if (effectiveEmail) {
         list = list.filter(
-          (b) => (b.guestEmail || "").toLowerCase() === lower
+          (b) => (b.guestEmail || "").toLowerCase() === effectiveEmail
         );
+      }
+      if (!isAdmin && !effectiveEmail) {
+        return NextResponse.json(list.map(toPublicCalendarBooking));
       }
       return NextResponse.json(
         enrichBookingsWithAccess(list, store.apartments, includeAccess)
@@ -90,11 +133,21 @@ export async function GET(req) {
 
     const query = {};
     if (roomName) query.roomName = roomName;
-    if (guestEmail) query.guestEmail = guestEmail.toLowerCase();
+    if (effectiveEmail) query.guestEmail = effectiveEmail;
+
+    if (!isAdmin && !effectiveEmail) {
+      const bookings = await Booking.find(
+        query,
+        "roomName apartmentName checkInDate checkOutDate bookedDates isBlocked"
+      ).sort({ checkInDate: 1 });
+      return NextResponse.json(bookings.map(toPublicCalendarBooking));
+    }
 
     const [bookings, apartments] = await Promise.all([
       Booking.find(query).sort({ checkInDate: 1 }),
-      includeAccess ? ApartmentDetails.find({}) : ApartmentDetails.find({}, "apartmentName hostName hostAvatar"),
+      includeAccess
+        ? ApartmentDetails.find({})
+        : ApartmentDetails.find({}, "apartmentName hostName hostAvatar"),
     ]);
 
     return NextResponse.json(
@@ -102,12 +155,20 @@ export async function GET(req) {
     );
   } catch (error) {
     console.error("Get bookings error:", error);
-    return NextResponse.json(getStore().bookings);
+    return NextResponse.json([], { status: 500 });
   }
 }
 
 export async function POST(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!sessionUser) {
+      return NextResponse.json(
+        { msg: ["Please sign in to create a booking."], success: false },
+        { status: 401 }
+      );
+    }
+
     const {
       checkInDate,
       checkOutDate,
@@ -116,21 +177,41 @@ export async function POST(req) {
       guestName = "Guest",
       guestEmail = "",
       guestAvatar = "",
-      totalPrice = 0,
-      subtotal = 0,
-      cleaningFee = 0,
-      serviceFee = 0,
-      paymentMethod = "card",
+      paymentMethod = "mpesa",
       last4 = "",
+      cardNumber = "",
+      cardExpiry = "",
+      cardCvc = "",
       isBlocked = false,
       notes = "",
       myBookingDates,
     } = await req.json();
 
+    const isAdmin = isHostOrAdmin(sessionUser);
+    if (isBlocked && !isAdmin) {
+      return NextResponse.json(
+        {
+          msg: ["Only Studio hosts or managers can create maintenance blocks."],
+          success: false,
+        },
+        { status: 403 }
+      );
+    }
+
     if (!checkInDate || !checkOutDate || !roomName) {
       return NextResponse.json(
         {
           msg: ["Check-in, check-out, and suite selection are required."],
+          success: false,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (!isBlocked && !["mpesa", "card"].includes(paymentMethod)) {
+      return NextResponse.json(
+        {
+          msg: ["Only M-Pesa and Card payment methods are currently accepted."],
           success: false,
         },
         { status: 400 }
@@ -153,17 +234,61 @@ export async function POST(req) {
       );
     }
 
-    const isoDates = dayKeys.map((k) => new Date(`${k}T00:00:00.000Z`).toISOString());
+    let resolvedLast4 = String(last4 || "").replace(/\D/g, "").slice(-4);
+    if (!isBlocked && paymentMethod === "card" && !isCardConfigured() && cardNumber) {
+      const cardInfo = validateCardInput({
+        cardNumber,
+        expiry: cardExpiry,
+        cvc: cardCvc,
+      });
+      resolvedLast4 = cardInfo.last4;
+    }
+
+    const isoDates = dayKeys.map((k) =>
+      new Date(`${k}T00:00:00.000Z`).toISOString()
+    );
     const newDaySet = new Set(dayKeys);
     const nights = dayKeys.length;
 
-    const paymentStatus = isBlocked
-      ? "blocked"
-      : paymentMethod === "property"
-      ? "pending"
-      : "paid";
-
     const connected = await connectDB();
+
+    // Server-side authoritative room & price lookup
+    let roomDoc = null;
+    if (!connected) {
+      roomDoc = getStore().rooms.find((r) => r.roomName === roomName);
+    } else {
+      roomDoc = await Room.findOne({ roomName });
+    }
+
+    if (!roomDoc) {
+      return NextResponse.json(
+        { msg: ["Selected suite was not found."], success: false },
+        { status: 404 }
+      );
+    }
+
+    const nightlyRate = Math.max(1, Number(roomDoc.price) || 100);
+    const authoritativeSubtotal = nights * nightlyRate;
+    const authoritativeTotal = isBlocked
+      ? 0
+      : authoritativeSubtotal + CLEANING_FEE + SERVICE_FEE;
+    const resolvedApartmentName =
+      apartmentName || roomDoc.nameOfApartment || "";
+
+    const effectiveGuestEmail =
+      isAdmin && guestEmail
+        ? guestEmail.trim().toLowerCase()
+        : sessionUser.email || guestEmail.trim().toLowerCase();
+
+    const paymentStatus = isBlocked ? "blocked" : "pending";
+    const providerName =
+      paymentMethod === "mpesa" ? "mpesa_daraja" : "card_gateway";
+    const isKesMethod = paymentMethod === "mpesa";
+    const exchangeRate = isKesMethod ? getUsdToKesRate() : 1;
+    const chargedCurrency = isKesMethod ? "KES" : "USD";
+    const chargedAmount = isKesMethod
+      ? convertUsdToKes(authoritativeTotal, exchangeRate)
+      : authoritativeTotal;
 
     if (!connected) {
       const store = getStore();
@@ -193,12 +318,12 @@ export async function POST(req) {
         checkInDate: isoDates[0],
         checkOutDate: new Date(`${toDateKey(checkOutDate)}T00:00:00.000Z`).toISOString(),
         roomName,
-        apartmentName,
+        apartmentName: resolvedApartmentName,
         guestName: isBlocked ? "Host Maintenance Block" : guestName || "Guest",
-        guestEmail: (guestEmail || "").toLowerCase(),
+        guestEmail: effectiveGuestEmail,
         guestAvatar: guestAvatar || "/images/avatars/guest-amina.jpg",
         nights,
-        totalPrice: isBlocked ? 0 : Number(totalPrice) || 0,
+        totalPrice: authoritativeTotal,
         paymentStatus,
         hostApproved: false,
         approvedBy: "",
@@ -216,19 +341,29 @@ export async function POST(req) {
           _id: `pay-${Date.now()}`,
           bookingId,
           roomName,
-          apartmentName,
+          apartmentName: resolvedApartmentName,
           guestName: guestName || "Guest",
-          guestEmail: (guestEmail || "").toLowerCase(),
+          guestEmail: effectiveGuestEmail,
           guestAvatar: guestAvatar || "/images/avatars/guest-amina.jpg",
           nights,
-          subtotal: Number(subtotal) || Number(totalPrice) || 0,
-          cleaningFee: Number(cleaningFee) || 0,
-          serviceFee: Number(serviceFee) || 0,
-          amount: Number(totalPrice) || 0,
+          subtotal: authoritativeSubtotal,
+          cleaningFee: CLEANING_FEE,
+          serviceFee: SERVICE_FEE,
+          amount: authoritativeTotal,
+          currency: "USD",
+          chargedCurrency,
+          chargedAmount,
+          exchangeRate,
           method: paymentMethod,
-          last4: last4 || (paymentMethod === "card" ? "4242" : ""),
-          reference: `SH-PAY-${Math.floor(1000 + Math.random() * 9000)}`,
-          status: paymentStatus,
+          provider: providerName,
+          gatewayMode: "direct",
+          gatewayStatus: "awaiting_customer",
+          checkoutRequestId: "",
+          externalTransactionId: "",
+          payerPhone: "",
+          last4: resolvedLast4 || "",
+          reference: `TH-PAY-${Math.floor(1000 + Math.random() * 9000)}`,
+          status: "pending",
           hostApproved: false,
           approvedBy: "",
           createdAt: new Date().toISOString(),
@@ -240,7 +375,7 @@ export async function POST(req) {
         msg: [
           isBlocked
             ? "Dates blocked on calendar."
-            : "Booking confirmed! Keybox & Wi-Fi unlock once the host verifies payment.",
+            : "Reservation created. Complete payment to lock your check-in access.",
         ],
         success: true,
         data: created,
@@ -269,12 +404,12 @@ export async function POST(req) {
       checkInDate: isoDates[0],
       checkOutDate: new Date(`${toDateKey(checkOutDate)}T00:00:00.000Z`).toISOString(),
       roomName,
-      apartmentName,
+      apartmentName: resolvedApartmentName,
       guestName: isBlocked ? "Host Maintenance Block" : guestName || "Guest",
-      guestEmail: (guestEmail || "").toLowerCase(),
+      guestEmail: effectiveGuestEmail,
       guestAvatar: guestAvatar || "/images/avatars/guest-amina.jpg",
       nights,
-      totalPrice: isBlocked ? 0 : Number(totalPrice) || 0,
+      totalPrice: authoritativeTotal,
       paymentStatus,
       hostApproved: false,
       approvedBy: "",
@@ -289,19 +424,29 @@ export async function POST(req) {
       paymentRecord = await Payment.create({
         bookingId: String(created._id),
         roomName,
-        apartmentName,
+        apartmentName: resolvedApartmentName,
         guestName: guestName || "Guest",
-        guestEmail: (guestEmail || "").toLowerCase(),
+        guestEmail: effectiveGuestEmail,
         guestAvatar: guestAvatar || "/images/avatars/guest-amina.jpg",
         nights,
-        subtotal: Number(subtotal) || Number(totalPrice) || 0,
-        cleaningFee: Number(cleaningFee) || 0,
-        serviceFee: Number(serviceFee) || 0,
-        amount: Number(totalPrice) || 0,
+        subtotal: authoritativeSubtotal,
+        cleaningFee: CLEANING_FEE,
+        serviceFee: SERVICE_FEE,
+        amount: authoritativeTotal,
+        currency: "USD",
+        chargedCurrency,
+        chargedAmount,
+        exchangeRate,
         method: paymentMethod,
-        last4: last4 || (paymentMethod === "card" ? "4242" : ""),
-        reference: `SH-PAY-${Math.floor(1000 + Math.random() * 9000)}`,
-        status: paymentStatus,
+        provider: providerName,
+        gatewayMode: "direct",
+        gatewayStatus: "awaiting_customer",
+        checkoutRequestId: "",
+        externalTransactionId: "",
+        payerPhone: "",
+        last4: resolvedLast4 || "",
+        reference: `TH-PAY-${Math.floor(1000 + Math.random() * 9000)}`,
+        status: "pending",
         hostApproved: false,
         approvedBy: "",
       });
@@ -311,7 +456,7 @@ export async function POST(req) {
       msg: [
         isBlocked
           ? "Dates blocked on calendar."
-          : "Booking confirmed! Keybox & Wi-Fi unlock once the host verifies payment.",
+          : "Reservation created. Complete payment to lock your check-in access.",
       ],
       success: true,
       data: created,
@@ -327,14 +472,22 @@ export async function POST(req) {
     }
     console.error("POST bookings error:", error);
     return NextResponse.json(
-      { msg: ["Unable to complete booking."], success: false },
-      { status: 500 }
+      { msg: [error?.message || "Unable to complete booking."], success: false },
+      { status: 400 }
     );
   }
 }
 
 export async function DELETE(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!sessionUser) {
+      return NextResponse.json(
+        { msg: "Authentication required to cancel bookings.", success: false },
+        { status: 401 }
+      );
+    }
+
     const { id } = await req.json();
     if (!id) {
       return NextResponse.json(
@@ -343,7 +496,9 @@ export async function DELETE(req) {
       );
     }
 
+    const isAdmin = isHostOrAdmin(sessionUser);
     const connected = await connectDB();
+
     if (!connected) {
       const store = getStore();
       const target = store.bookings.find((b) => b._id === id);
@@ -353,6 +508,16 @@ export async function DELETE(req) {
           { status: 404 }
         );
       }
+      if (
+        !isAdmin &&
+        (target.guestEmail || "").toLowerCase() !== sessionUser.email
+      ) {
+        return NextResponse.json(
+          { msg: "You are not authorized to cancel this booking.", success: false },
+          { status: 403 }
+        );
+      }
+
       store.bookings = store.bookings.filter((b) => b._id !== id);
       store.payments = store.payments.map((p) =>
         p.bookingId === id && p.status === "paid"
@@ -367,21 +532,31 @@ export async function DELETE(req) {
       });
     }
 
-    const deleted = await Booking.findByIdAndDelete(id);
-    if (!deleted) {
+    const target = await Booking.findById(id);
+    if (!target) {
       return NextResponse.json(
         { msg: "Booking not found.", success: false },
         { status: 404 }
       );
     }
+    if (
+      !isAdmin &&
+      (target.guestEmail || "").toLowerCase() !== sessionUser.email
+    ) {
+      return NextResponse.json(
+        { msg: "You are not authorized to cancel this booking.", success: false },
+        { status: 403 }
+      );
+    }
 
+    await Booking.findByIdAndDelete(id);
     await Payment.updateMany(
       { bookingId: String(id), status: "paid" },
       { status: "refunded", hostApproved: false }
     );
 
     return NextResponse.json({
-      msg: deleted.isBlocked
+      msg: target.isBlocked
         ? "Blocked dates released back to free inventory."
         : "Booking cancelled and dates released.",
       success: true,

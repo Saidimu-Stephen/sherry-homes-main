@@ -3,6 +3,7 @@
 import connectDB from "@/app/lib/mongodb";
 import { getStore } from "@/app/lib/store";
 import Review from "@/app/models/review";
+import { getRequestSessionUser } from "@/app/lib/serverAuth";
 import { NextResponse } from "next/server";
 
 export async function GET(req) {
@@ -37,6 +38,14 @@ export async function GET(req) {
 
 export async function POST(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!sessionUser) {
+      return NextResponse.json(
+        { success: false, msg: "Sign in to submit a review." },
+        { status: 401 }
+      );
+    }
+
     const { apartmentName, roomName, guestName, guestAvatar = "", rating, comment } =
       await req.json();
 

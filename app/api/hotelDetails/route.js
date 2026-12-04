@@ -3,10 +3,19 @@
 import connectDB from "@/app/lib/mongodb";
 
 import hotelDetails from "../../models/hotelDetails";
+import { getRequestSessionUser, isHostOrAdmin } from "@/app/lib/serverAuth";
 import { NextResponse } from "next/server";
 import mongoose from "mongoose";
 
 export async function POST(req) {
+  const sessionUser = await getRequestSessionUser(req);
+  if (!isHostOrAdmin(sessionUser)) {
+    return NextResponse.json(
+      { msg: ["Host Studio authorization required."], success: false },
+      { status: sessionUser ? 403 : 401 }
+    );
+  }
+
   const {
     hotelName,
     selectedRoomType,

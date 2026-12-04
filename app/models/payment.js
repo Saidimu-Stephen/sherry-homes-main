@@ -48,10 +48,58 @@ const paymentSchema = new mongoose.Schema(
       type: Number,
       required: true,
     },
+    currency: {
+      type: String,
+      default: "USD",
+    },
+    chargedCurrency: {
+      type: String,
+      default: "USD",
+    },
+    chargedAmount: {
+      type: Number,
+      default: 0,
+    },
+    exchangeRate: {
+      type: Number,
+      default: 1,
+    },
     method: {
       type: String,
-      enum: ["card", "mpesa", "property"],
+      enum: ["card", "mpesa", "airtel", "imbank", "property"],
       default: "card",
+    },
+    provider: {
+      type: String,
+      default: "",
+    },
+    gatewayMode: {
+      type: String,
+      default: "direct",
+    },
+    gatewayStatus: {
+      type: String,
+      enum: ["awaiting_customer", "confirmed", "failed", "manual_pending"],
+      default: "manual_pending",
+    },
+    checkoutRequestId: {
+      type: String,
+      default: "",
+    },
+    externalTransactionId: {
+      type: String,
+      default: "",
+    },
+    payerPhone: {
+      type: String,
+      default: "",
+    },
+    failureReason: {
+      type: String,
+      default: "",
+    },
+    lastWebhookAt: {
+      type: Date,
     },
     last4: {
       type: String,
@@ -63,7 +111,7 @@ const paymentSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ["paid", "pending", "refunded"],
+      enum: ["paid", "pending", "failed", "refunded"],
       default: "paid",
     },
     hostApproved: {

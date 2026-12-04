@@ -3,13 +3,26 @@
 import connectDB from "@/app/lib/mongodb";
 import { getStore } from "@/app/lib/store";
 import Conversation from "@/app/models/message";
+import { getRequestSessionUser, isHostOrAdmin } from "@/app/lib/serverAuth";
 import { NextResponse } from "next/server";
 
 export async function GET(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!sessionUser) {
+      return NextResponse.json(
+        { success: false, msg: "Authentication required." },
+        { status: 401 }
+      );
+    }
+
+    const isAdmin = isHostOrAdmin(sessionUser);
     const { searchParams } = new URL(req.url);
-    const guestEmail = searchParams.get("guestEmail");
+    const requestedEmail = (searchParams.get("guestEmail") || "")
+      .trim()
+      .toLowerCase();
     const threadId = searchParams.get("threadId");
+    const effectiveEmail = isAdmin ? requestedEmail : sessionUser.email;
 
     const connected = await connectDB();
     if (!connected) {
@@ -18,10 +31,14 @@ export async function GET(req) {
       );
       if (threadId) {
         threads = threads.filter((t) => t._id === threadId);
-      } else if (guestEmail) {
-        const lower = guestEmail.toLowerCase();
+      }
+      if (!isAdmin) {
         threads = threads.filter(
-          (t) => (t.guestEmail || "").toLowerCase() === lower
+          (t) => (t.guestEmail || "").toLowerCase() === sessionUser.email
+        );
+      } else if (effectiveEmail) {
+        threads = threads.filter(
+          (t) => (t.guestEmail || "").toLowerCase() === effectiveEmail
         );
       }
       return NextResponse.json(threads);
@@ -29,18 +46,30 @@ export async function GET(req) {
 
     const query = {};
     if (threadId) query._id = threadId;
-    else if (guestEmail) query.guestEmail = guestEmail.toLowerCase();
+    if (!isAdmin) {
+      query.guestEmail = sessionUser.email;
+    } else if (effectiveEmail) {
+      query.guestEmail = effectiveEmail;
+    }
 
     const threads = await Conversation.find(query).sort({ updatedAt: -1 });
     return NextResponse.json(threads);
   } catch (error) {
     console.error("Get messages error:", error);
-    return NextResponse.json(getStore().messages);
+    return NextResponse.json([], { status: 500 });
   }
 }
 
 export async function POST(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!sessionUser) {
+      return NextResponse.json(
+        { success: false, msg: "Sign in to send messages." },
+        { status: 401 }
+      );
+    }
+
     const {
       threadId,
       apartmentName = "",
@@ -56,6 +85,14 @@ export async function POST(req) {
       text,
     } = await req.json();
 
+    const isAdmin = isHostOrAdmin(sessionUser);
+    if (senderRole === "host" && !isAdmin) {
+      return NextResponse.json(
+        { success: false, msg: "Only authorized hosts can reply as host." },
+        { status: 403 }
+      );
+    }
+
     if (!text?.trim()) {
       return NextResponse.json(
         { success: false, msg: "Message text cannot be empty." },
@@ -63,14 +100,18 @@ export async function POST(req) {
       );
     }
 
-    const normalizedEmail = (guestEmail || "").trim().toLowerCase();
+    const normalizedEmail = isAdmin
+      ? (guestEmail || "").trim().toLowerCase()
+      : sessionUser.email || (guestEmail || "").trim().toLowerCase();
+
+    const safeRole = senderRole === "host" && isAdmin ? "host" : "guest";
     const authorName =
       senderName?.trim() ||
-      (senderRole === "host" ? hostName || "Stephen Saidimu" : guestName || "Guest");
+      (safeRole === "host" ? hostName || "Stephen Saidimu" : guestName || "Guest");
 
     const newMessage = {
       _id: `msg-${Date.now()}`,
-      senderRole: senderRole === "host" ? "host" : "guest",
+      senderRole: safeRole,
       senderName: authorName,
       text: text.trim(),
       createdAt: new Date().toISOString(),
@@ -89,10 +130,19 @@ export async function POST(req) {
           );
 
       if (thread) {
+        if (
+          !isAdmin &&
+          (thread.guestEmail || "").toLowerCase() !== sessionUser.email
+        ) {
+          return NextResponse.json(
+            { success: false, msg: "Forbidden." },
+            { status: 403 }
+          );
+        }
         thread.messages.push(newMessage);
         thread.updatedAt = new Date().toISOString();
-        thread.unreadForHost = senderRole !== "host";
-        thread.unreadForGuest = senderRole === "host";
+        thread.unreadForHost = safeRole !== "host";
+        thread.unreadForGuest = safeRole === "host";
         if (guestAvatar && !thread.guestAvatar) thread.guestAvatar = guestAvatar;
       } else {
         if (!roomName || !normalizedEmail) {
@@ -106,7 +156,7 @@ export async function POST(req) {
         }
         thread = {
           _id: `thr-${Date.now()}`,
-          apartmentName: apartmentName || "SherryHomes Residence",
+          apartmentName: apartmentName || "TavaniHomes Residence",
           roomName,
           guestName: guestName || "Guest",
           guestEmail: normalizedEmail,
@@ -114,8 +164,8 @@ export async function POST(req) {
           hostName: hostName || "Stephen Saidimu",
           hostAvatar: hostAvatar || "/images/avatars/host-stephen.jpg",
           subject: subject || `Inquiry about ${roomName}`,
-          unreadForHost: senderRole !== "host",
-          unreadForGuest: senderRole === "host",
+          unreadForHost: safeRole !== "host",
+          unreadForGuest: safeRole === "host",
           updatedAt: new Date().toISOString(),
           messages: [newMessage],
         };
@@ -137,13 +187,22 @@ export async function POST(req) {
         });
 
     if (thread) {
+      if (
+        !isAdmin &&
+        (thread.guestEmail || "").toLowerCase() !== sessionUser.email
+      ) {
+        return NextResponse.json(
+          { success: false, msg: "Forbidden." },
+          { status: 403 }
+        );
+      }
       thread.messages.push({
         senderRole: newMessage.senderRole,
         senderName: newMessage.senderName,
         text: newMessage.text,
       });
-      thread.unreadForHost = senderRole !== "host";
-      thread.unreadForGuest = senderRole === "host";
+      thread.unreadForHost = safeRole !== "host";
+      thread.unreadForGuest = safeRole === "host";
       if (guestAvatar && !thread.guestAvatar) thread.guestAvatar = guestAvatar;
       await thread.save();
     } else {
@@ -157,7 +216,7 @@ export async function POST(req) {
         );
       }
       thread = await Conversation.create({
-        apartmentName: apartmentName || "SherryHomes Residence",
+        apartmentName: apartmentName || "TavaniHomes Residence",
         roomName,
         guestName: guestName || "Guest",
         guestEmail: normalizedEmail,
@@ -165,8 +224,8 @@ export async function POST(req) {
         hostName: hostName || "Stephen Saidimu",
         hostAvatar: hostAvatar || "/images/avatars/host-stephen.jpg",
         subject: subject || `Inquiry about ${roomName}`,
-        unreadForHost: senderRole !== "host",
-        unreadForGuest: senderRole === "host",
+        unreadForHost: safeRole !== "host",
+        unreadForGuest: safeRole === "host",
         messages: [
           {
             senderRole: newMessage.senderRole,
@@ -193,19 +252,43 @@ export async function POST(req) {
 
 export async function PATCH(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!sessionUser) {
+      return NextResponse.json({ success: false }, { status: 401 });
+    }
+    const isAdmin = isHostOrAdmin(sessionUser);
+
     const { threadId, role } = await req.json();
     if (!threadId) {
       return NextResponse.json({ success: false }, { status: 400 });
+    }
+    if (role === "host" && !isAdmin) {
+      return NextResponse.json({ success: false }, { status: 403 });
     }
 
     const connected = await connectDB();
     if (!connected) {
       const thread = getStore().messages.find((t) => t._id === threadId);
       if (thread) {
+        if (
+          !isAdmin &&
+          (thread.guestEmail || "").toLowerCase() !== sessionUser.email
+        ) {
+          return NextResponse.json({ success: false }, { status: 403 });
+        }
         if (role === "host") thread.unreadForHost = false;
         if (role === "guest") thread.unreadForGuest = false;
       }
       return NextResponse.json({ success: true });
+    }
+
+    const existing = await Conversation.findById(threadId);
+    if (
+      existing &&
+      !isAdmin &&
+      (existing.guestEmail || "").toLowerCase() !== sessionUser.email
+    ) {
+      return NextResponse.json({ success: false }, { status: 403 });
     }
 
     const update =

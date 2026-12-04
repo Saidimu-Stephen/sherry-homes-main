@@ -3,6 +3,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   ArrowRight,
@@ -12,20 +13,21 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   CreditCard,
   Images,
+  Loader2,
   Lock,
   MapPin,
   MessageSquare,
   Search,
-  ShieldCheck,
   Smartphone,
   Star,
   Users,
   X,
 } from "lucide-react";
-import { useAuthUser } from "@/app/lib/authClient";
-// import { useAuthUser } from "@/app/lib/authClient";
+import { getAuthHeaders, useAuthUser } from "@/app/lib/authClient";
+import { useCurrency } from "@/app/lib/currencyClient";
 import Avatar from "@/app/Components/Avatar";
 
 const ROOM_TYPE_FILTERS = [
@@ -48,7 +50,9 @@ function formatDateKeyLocal(year, monthZeroIndexed, day) {
 }
 
 export default function ClientStaysPage() {
-  const { user, fullName, isAuthenticated } = useAuthUser();
+  const router = useRouter();
+  const { user, fullName, isAuthenticated, hydrated, logout } = useAuthUser();
+  const { formatPrice } = useCurrency();
 
   const [apartments, setApartments] = useState([]);
   const [rooms, setRooms] = useState([]);
@@ -216,27 +220,27 @@ export default function ClientStaysPage() {
                 <span>Browse available stays</span>
                 <ArrowRight className="h-4 w-4" />
               </a>
-              {!isAuthenticated ? (
+              {hydrated && !isAuthenticated ? (
                 <Link
                   href="/register"
                   className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-sky-200 bg-sky-50/70 px-5 py-2.5 text-sm font-semibold text-sky-800 transition-colors hover:bg-sky-100/70 whitespace-nowrap">
                   Create free account
                 </Link>
-              ) : (
+              ) : hydrated && isAuthenticated ? (
                 <Link
                   href="/bookings"
                   className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-sky-200 bg-sky-50/70 px-5 py-2.5 text-sm font-semibold text-sky-800 transition-colors hover:bg-sky-100/70 whitespace-nowrap">
                   <CalendarDays className="h-4 w-4" />
                   <span>My Bookings</span>
                 </Link>
-              )}
+              ) : null}
             </div>
           </div>
 
           <div className="relative aspect-[16/10] w-full overflow-hidden bg-sky-100 lg:col-span-5 lg:aspect-auto lg:min-h-[340px]">
             <img
               src="/images/suite-showcase.jpg"
-              alt="Sunlit SherryHomes living suite with courtyard view"
+              alt="Sunlit TavaniHomes living suite with courtyard view"
               referrerPolicy="no-referrer"
               className="h-full w-full object-cover"
             />
@@ -246,7 +250,7 @@ export default function ClientStaysPage() {
                 Nairobi & Mombasa Residences
               </span>
               <span className="tabular-nums font-semibold drop-shadow">
-                From $95 / night
+                From {formatPrice(95)} / night
               </span>
             </div>
           </div>
@@ -257,13 +261,13 @@ export default function ClientStaysPage() {
           <div className="p-4 sm:px-6">
             <p className="text-xs font-medium text-slate-500">Residences</p>
             <p className="mt-0.5 font-display text-xl font-semibold text-slate-900 tabular-nums">
-              {apartments.length} Locations
+              {loading ? "Loading..." : `${apartments.length} Locations`}
             </p>
           </div>
           <div className="p-4 sm:px-6">
             <p className="text-xs font-medium text-slate-500">Listed Suites</p>
             <p className="mt-0.5 font-display text-xl font-semibold text-slate-900 tabular-nums">
-              {rooms.length} Available
+              {loading ? "Loading..." : `${rooms.length} Available`}
             </p>
           </div>
           <div className="p-4 sm:px-6">
@@ -281,8 +285,62 @@ export default function ClientStaysPage() {
         </div>
       </section>
 
-      {/* Public Browsing Notice for Guests without Account */}
-      {!isAuthenticated && (
+      {/* Account Status / Public Browsing Notice */}
+      {hydrated && isAuthenticated && user ? (
+        <div className="mt-6 flex flex-col items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 px-5 py-4 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-3">
+            <Avatar src={user.avatar} name={fullName} size="sm" />
+            <div className="text-sm text-emerald-950">
+              <div className="flex flex-wrap items-center gap-2">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
+                <span className="font-semibold">
+                  Signed in as {fullName}
+                </span>
+                <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-emerald-800 border border-emerald-200">
+                  {user.role === "super_admin"
+                    ? "Super Admin"
+                    : user.role === "manager"
+                    ? "Studio Manager"
+                    : user.role === "host"
+                    ? "Host"
+                    : "Guest"}
+                </span>
+              </div>
+              {user.email && (
+                <p className="text-xs text-emerald-800 mt-0.5">{user.email}</p>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              href="/bookings"
+              className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-emerald-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60 whitespace-nowrap">
+              My Bookings
+            </Link>
+            <Link
+              href="/messages"
+              className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-emerald-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-emerald-900 hover:bg-emerald-100/60 whitespace-nowrap">
+              Messages
+            </Link>
+            {["super_admin", "manager", "host"].includes(user.role) && (
+              <Link
+                href="/host"
+                className="inline-flex min-h-[38px] items-center justify-center rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-sky-700 whitespace-nowrap">
+                Host Studio
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={async () => {
+                const redirected = await logout("/login");
+                if (!redirected) router.push("/login");
+              }}
+              className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-rose-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 whitespace-nowrap">
+              Sign out
+            </button>
+          </div>
+        </div>
+      ) : hydrated ? (
         <div className="mt-6 flex flex-col items-start justify-between gap-3 rounded-2xl border border-sky-200 bg-sky-50/90 px-5 py-4 sm:flex-row sm:items-center">
           <div className="flex items-start gap-3">
             <Lock className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
@@ -308,7 +366,7 @@ export default function ClientStaysPage() {
             </Link>
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Search & Filter Toolbar */}
       <section
@@ -516,7 +574,7 @@ export default function ClientStaysPage() {
                             </div>
                             <div className="text-right shrink-0">
                               <p className="text-lg font-semibold text-slate-900 tabular-nums">
-                                ${room.price}
+                                {formatPrice(room.price)}
                               </p>
                               <p className="text-xs text-slate-500">per night</p>
                             </div>
@@ -752,6 +810,7 @@ function BookingModal({
   onClose,
   onBooked,
 }) {
+  const { formatPrice, usdToKesRate } = useCurrency();
   const [selectedMonth, setSelectedMonth] = useState(() => {
     const d = new Date();
     return new Date(d.getFullYear(), d.getMonth(), 1);
@@ -763,13 +822,18 @@ function BookingModal({
   const [guestEmail, setGuestEmail] = useState(user?.email || "");
   const [notes, setNotes] = useState("");
 
-  // Payment fields
-  const [paymentMethod, setPaymentMethod] = useState("card");
-  const [cardNumber, setCardNumber] = useState("4242 4242 4242 4242");
-  const [mpesaPhone, setMpesaPhone] = useState("+254 712 345 678");
+  // Payment fields (M-Pesa & Card)
+  const [paymentMethod, setPaymentMethod] = useState("mpesa");
+  const [mpesaPhone, setMpesaPhone] = useState("");
+  const [cardNumber, setCardNumber] = useState("");
+  const [cardExpiry, setCardExpiry] = useState("");
+  const [cardCvc, setCardCvc] = useState("");
+  const [cardGatewayConfigured, setCardGatewayConfigured] = useState(false);
 
   const [status, setStatus] = useState({ type: "", text: "" });
   const [submitting, setSubmitting] = useState(false);
+  const [awaitingPayment, setAwaitingPayment] = useState(null);
+  const [checkingLiveStatus, setCheckingLiveStatus] = useState(false);
   const [confirmedReceipt, setConfirmedReceipt] = useState(null);
   const scrollContainerRef = React.useRef(null);
 
@@ -777,6 +841,125 @@ function BookingModal({
     if (fullName && !guestName) setGuestName(fullName);
     if (user?.email && !guestEmail) setGuestEmail(user.email);
   }, [fullName, user?.email, guestName, guestEmail]);
+
+  useEffect(() => {
+    let active = true;
+    fetch("/api/payments/status?gateways=true")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active) {
+          setCardGatewayConfigured(Boolean(data?.gateways?.card?.configured));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!awaitingPayment?.paymentId) return;
+    const es = new EventSource(
+      `/api/payments/stream?paymentId=${encodeURIComponent(
+        awaitingPayment.paymentId
+      )}`
+    );
+
+    const handleStatusEvent = (evt) => {
+      try {
+        const payload = JSON.parse(evt.data);
+        if (payload?.status === "paid") {
+          setConfirmedReceipt({
+            roomName: room.roomName,
+            apartmentName: room.apartmentName,
+            checkIn: awaitingPayment.checkIn,
+            checkOut: awaitingPayment.checkOut,
+            nights: awaitingPayment.nights,
+            totalPrice: awaitingPayment.totalPrice,
+            paymentMethod: awaitingPayment.method,
+            reference:
+              payload?.payment?.externalTransactionId ||
+              awaitingPayment.reference,
+          });
+          setStatus({
+            type: "success",
+            text: `Real-time payment confirmed ($${awaitingPayment.totalPrice})! Check-in keybox & Wi-Fi details are unlocked in My Bookings.`,
+          });
+          setAwaitingPayment(null);
+          loadBookedDates();
+          if (onBooked) onBooked();
+          es.close();
+        } else if (payload?.status === "failed") {
+          setStatus({
+            type: "error",
+            text:
+              payload?.payment?.failureReason ||
+              "Payment was declined or cancelled. You can retry from My Bookings.",
+          });
+          setAwaitingPayment(null);
+          es.close();
+        }
+      } catch {
+        // Ignore malformed SSE tick
+      }
+    };
+
+    es.addEventListener("status", handleStatusEvent);
+    es.onerror = () => {
+      es.close();
+    };
+
+    return () => {
+      es.removeEventListener("status", handleStatusEvent);
+      es.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awaitingPayment?.paymentId]);
+
+  const checkPaymentStatusNow = async () => {
+    if (!awaitingPayment?.paymentId) return;
+    setCheckingLiveStatus(true);
+    try {
+      const res = await fetch(
+        `/api/payments/status?paymentId=${encodeURIComponent(
+          awaitingPayment.paymentId
+        )}`
+      );
+      const data = await res.json();
+      if (data?.payment?.status === "paid") {
+        setConfirmedReceipt({
+          roomName: room.roomName,
+          apartmentName: room.apartmentName,
+          checkIn: awaitingPayment.checkIn,
+          checkOut: awaitingPayment.checkOut,
+          nights: awaitingPayment.nights,
+          totalPrice: awaitingPayment.totalPrice,
+          paymentMethod: awaitingPayment.method,
+          reference:
+            data.payment.externalTransactionId || awaitingPayment.reference,
+        });
+        setStatus({
+          type: "success",
+          text: `Real-time payment confirmed ($${awaitingPayment.totalPrice})! Keybox & Wi-Fi details are unlocked in My Bookings.`,
+        });
+        setAwaitingPayment(null);
+        await loadBookedDates();
+        if (onBooked) onBooked();
+      } else if (data?.payment?.status === "failed") {
+        setStatus({
+          type: "error",
+          text:
+            data.payment.failureReason ||
+            "Payment failed or was cancelled. Retry anytime from My Bookings.",
+        });
+        setAwaitingPayment(null);
+      }
+    } catch {
+      // Keep waiting cleanly
+    } finally {
+      setCheckingLiveStatus(false);
+    }
+  };
 
   const loadBookedDates = async () => {
     try {
@@ -927,11 +1110,14 @@ function BookingModal({
 
     if (
       paymentMethod === "card" &&
-      cardNumber.replace(/\s+/g, "").length < 12
+      !cardGatewayConfigured &&
+      (cardNumber.replace(/\D/g, "").length < 13 ||
+        !cardExpiry.trim() ||
+        cardCvc.replace(/\D/g, "").length < 3)
     ) {
       setStatus({
         type: "error",
-        text: "Please enter a valid card number (at least 12 digits).",
+        text: "Please enter a valid card number, expiry (MM/YY), and CVC.",
       });
       return;
     }
@@ -956,16 +1142,18 @@ function BookingModal({
     const phoneDigits = mpesaPhone.replace(/\D/g, "");
     const last4 =
       paymentMethod === "card"
-        ? digits.slice(-4) || "4242"
-        : paymentMethod === "mpesa"
-        ? phoneDigits.slice(-4) || "5678"
-        : "";
+        ? digits.slice(-4)
+        : phoneDigits.slice(-4);
 
     setSubmitting(true);
     try {
+      const authHeaders = getAuthHeaders();
       const res = await fetch("/api/bookings", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders,
+        },
         body: JSON.stringify({
           checkInDate: new Date(`${checkIn}T00:00:00Z`).toISOString(),
           checkOutDate: new Date(`${checkOut}T00:00:00Z`).toISOString(),
@@ -974,39 +1162,98 @@ function BookingModal({
           guestName: guestName.trim(),
           guestEmail: effectiveEmail,
           guestAvatar: user?.avatar || "",
-          subtotal,
-          cleaningFee: CLEANING_FEE,
-          serviceFee: SERVICE_FEE,
-          totalPrice,
           paymentMethod,
           last4,
+          ...(!cardGatewayConfigured && paymentMethod === "card"
+            ? {
+                cardNumber: cardNumber.trim(),
+                cardExpiry: cardExpiry.trim(),
+                cardCvc: cardCvc.trim(),
+              }
+            : {}),
           notes: notes.trim(),
           myBookingDates: dates,
         }),
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        setConfirmedReceipt({
-          roomName: room.roomName,
-          apartmentName: room.apartmentName,
-          checkIn,
-          checkOut,
-          nights: nightsCount,
-          totalPrice,
-          paymentMethod,
-          reference: data.payment?.reference || "Confirmed",
+        const authoritativeTotal =
+          Number(data.data?.totalPrice) || totalPrice;
+
+        const initRes = await fetch("/api/payments/initiate", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
+          body: JSON.stringify({
+            paymentId: data.payment?._id,
+            bookingId: data.data?._id,
+            method: paymentMethod,
+            ...(paymentMethod === "mpesa"
+              ? { phoneNumber: mpesaPhone.trim() }
+              : {
+                  cardNumber: cardNumber.trim(),
+                  cardExpiry: cardExpiry.trim(),
+                  cardCvc: cardCvc.trim(),
+                }),
+          }),
         });
-        setStatus({
-          type: "success",
-          text:
-            paymentMethod === "property"
-              ? `Reservation confirmed for ${nightsCount} night${
-                  nightsCount === 1 ? "" : "s"
-                } ($${totalPrice} due on arrival).`
-              : `Payment received & stay confirmed ($${totalPrice}) for ${nightsCount} night${
-                  nightsCount === 1 ? "" : "s"
-                }. Keybox & Wi-Fi details unlock once the host approves your payment.`,
-        });
+        const initData = await initRes.json();
+
+        if (!initRes.ok || !initData.success) {
+          setStatus({
+            type: "error",
+            text:
+              initData?.msg ||
+              "Reservation created as pending, but payment could not start. You can retry from My Bookings.",
+          });
+        } else if (paymentMethod === "card") {
+          if (initData.checkoutUrl) {
+            window.location.assign(initData.checkoutUrl);
+            return;
+          }
+          setConfirmedReceipt({
+            roomName: room.roomName,
+            apartmentName: room.apartmentName,
+            checkIn,
+            checkOut,
+            nights: nightsCount,
+            totalPrice: authoritativeTotal,
+            paymentMethod: "card",
+            reference:
+              initData.payment?.reference ||
+              data.payment?.reference ||
+              "Confirmed",
+          });
+          setStatus({
+            type: "success",
+            text: `Card payment received & stay confirmed (${formatPrice(
+              authoritativeTotal
+            )}) for ${nightsCount} night${
+              nightsCount === 1 ? "" : "s"
+            }. Keybox & Wi-Fi details unlock once the host approves your payment.`,
+          });
+        } else {
+          setAwaitingPayment({
+            paymentId: data.payment?._id || initData.payment?._id,
+            bookingId: data.data?._id,
+            reference: data.payment?.reference || initData.payment?.reference,
+            method: "mpesa",
+            gatewayMode: initData.gatewayMode,
+            instructions: initData.instructions,
+            chargedCurrency: initData.chargedCurrency || "KES",
+            chargedAmount:
+              initData.chargedAmount ||
+              Math.max(1, Math.round(authoritativeTotal * usdToKesRate)),
+            exchangeRate: initData.exchangeRate || usdToKesRate,
+            checkIn,
+            checkOut,
+            nights: nightsCount,
+            totalPrice: authoritativeTotal,
+          });
+        }
+
         await loadBookedDates();
         if (onBooked) onBooked();
         setCheckIn("");
@@ -1045,7 +1292,7 @@ function BookingModal({
               {room.apartmentName}
             </p>
             <h3 className="font-display text-xl font-semibold text-slate-900">
-              {room.roomName} · ${room.price}/night
+              {room.roomName} · {formatPrice(room.price)}/night
             </h3>
           </div>
           <button
@@ -1062,7 +1309,102 @@ function BookingModal({
           onSubmit={handleConfirmBooking}
           noValidate
           className="max-h-[80vh] overflow-y-auto space-y-5 p-5 sm:p-6">
-          {confirmedReceipt ? (
+          {awaitingPayment ? (
+            <div className="space-y-4 rounded-2xl border border-sky-200 bg-sky-50/70 p-5">
+              <div className="flex items-start gap-3">
+                {awaitingPayment.gatewayMode === "live" ? (
+                  <Loader2 className="mt-0.5 h-6 w-6 shrink-0 animate-spin text-sky-700" />
+                ) : (
+                  <Clock className="mt-0.5 h-6 w-6 shrink-0 text-amber-600" />
+                )}
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h4 className="font-display text-lg font-semibold text-slate-950">
+                      Awaiting M-Pesa Confirmation
+                    </h4>
+                    <span
+                      className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                        awaitingPayment.gatewayMode === "live"
+                          ? "bg-sky-100 text-sky-800"
+                          : "bg-amber-100 text-amber-900"
+                      }`}>
+                      {awaitingPayment.gatewayMode === "live"
+                        ? "Live Gateway Active"
+                        : "Pending Merchant Setup"}
+                    </span>
+                  </div>
+                  <p className="text-sm text-slate-700">
+                    {awaitingPayment.instructions}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3 rounded-xl border border-sky-200/80 bg-white p-4 text-xs sm:grid-cols-4">
+                <div>
+                  <span className="block text-slate-500">Reference</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {awaitingPayment.reference}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-slate-500">Check-in</span>
+                  <span className="font-semibold text-slate-900 tabular-nums">
+                    {awaitingPayment.checkIn}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-slate-500">Check-out</span>
+                  <span className="font-semibold text-slate-900 tabular-nums">
+                    {awaitingPayment.checkOut}
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-slate-500">Amount Due</span>
+                  <span className="font-semibold text-slate-900 tabular-nums">
+                    {awaitingPayment.chargedCurrency === "KES" &&
+                    awaitingPayment.chargedAmount
+                      ? `KSh ${Number(
+                          awaitingPayment.chargedAmount
+                        ).toLocaleString()}`
+                      : formatPrice(awaitingPayment.totalPrice)}
+                  </span>
+                  {awaitingPayment.chargedCurrency === "KES" && (
+                    <span className="block text-[11px] text-slate-500 tabular-nums">
+                      (${awaitingPayment.totalPrice} USD)
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={checkPaymentStatusNow}
+                  disabled={checkingLiveStatus}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-700 disabled:opacity-60">
+                  {checkingLiveStatus ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : null}
+                  <span>
+                    {checkingLiveStatus
+                      ? "Checking gateway..."
+                      : "Refresh payment status"}
+                  </span>
+                </button>
+                <Link
+                  href="/bookings"
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-sky-200 bg-white px-4 py-2 text-xs font-semibold text-sky-800 hover:bg-sky-50">
+                  Go to My Bookings
+                </Link>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">
+                  Done
+                </button>
+              </div>
+            </div>
+          ) : confirmedReceipt ? (
             <div className="space-y-4 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5">
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-700" />
@@ -1095,7 +1437,7 @@ function BookingModal({
                 <div>
                   <span className="block text-slate-500">Total Paid</span>
                   <span className="font-semibold text-slate-900 tabular-nums">
-                    ${confirmedReceipt.totalPrice}
+                    {formatPrice(confirmedReceipt.totalPrice)}
                   </span>
                 </div>
               </div>
@@ -1121,7 +1463,7 @@ function BookingModal({
             </div>
           ) : null}
 
-          {!confirmedReceipt && status.text && (
+          {!confirmedReceipt && !awaitingPayment && status.text && (
             <div
               role="alert"
               className={`flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-sm ${
@@ -1140,8 +1482,10 @@ function BookingModal({
             </div>
           )}
 
-          {/* Month Calendar */}
-          <div className="rounded-xl border border-sky-200 bg-sky-50/30 p-4">
+          {!confirmedReceipt && !awaitingPayment && (
+            <>
+              {/* Month Calendar */}
+              <div className="rounded-xl border border-sky-200 bg-sky-50/30 p-4">
             <div className="mb-3 flex items-center justify-between">
               <button
                 type="button"
@@ -1275,22 +1619,22 @@ function BookingModal({
             <div className="space-y-1.5 rounded-xl border border-sky-200 bg-sky-50/60 p-4 text-sm tabular-nums">
               <div className="flex justify-between text-slate-600">
                 <span>
-                  ${room.price} × {nightsCount} night
+                  {formatPrice(room.price)} × {nightsCount} night
                   {nightsCount === 1 ? "" : "s"}
                 </span>
-                <span>${subtotal}</span>
+                <span>{formatPrice(subtotal)}</span>
               </div>
               <div className="flex justify-between text-slate-600">
                 <span>Cleaning & linen preparation</span>
-                <span>${CLEANING_FEE}</span>
+                <span>{formatPrice(CLEANING_FEE)}</span>
               </div>
               <div className="flex justify-between text-slate-600">
                 <span>Platform protection fee</span>
-                <span>${SERVICE_FEE}</span>
+                <span>{formatPrice(SERVICE_FEE)}</span>
               </div>
               <div className="flex justify-between border-t border-sky-200 pt-2 font-semibold text-slate-900">
                 <span>Total due</span>
-                <span>${totalPrice}</span>
+                <span>{formatPrice(totalPrice)}</span>
               </div>
             </div>
           )}
@@ -1360,23 +1704,12 @@ function BookingModal({
                 </div>
               </div>
 
-              {/* Payment Method Management */}
+              {/* Payment Method Management (M-Pesa & Card) */}
               <div className="space-y-3 rounded-xl border border-sky-200 p-4">
                 <p className="text-xs font-semibold text-slate-800">
                   Payment method
                 </p>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod("card")}
-                    className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
-                      paymentMethod === "card"
-                        ? "border-sky-600 bg-sky-50 text-sky-800"
-                        : "border-sky-100 bg-white text-slate-700 hover:bg-sky-50/60"
-                    }`}>
-                    <CreditCard className="h-4 w-4" />
-                    <span>Debit / Credit Card</span>
-                  </button>
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setPaymentMethod("mpesa")}
@@ -1385,57 +1718,135 @@ function BookingModal({
                         ? "border-sky-600 bg-sky-50 text-sky-800"
                         : "border-sky-100 bg-white text-slate-700 hover:bg-sky-50/60"
                     }`}>
-                    <Smartphone className="h-4 w-4" />
+                    <Smartphone className="h-4 w-4 shrink-0" />
                     <span>M-Pesa</span>
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPaymentMethod("property")}
+                    onClick={() => setPaymentMethod("card")}
                     className={`flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors ${
-                      paymentMethod === "property"
+                      paymentMethod === "card"
                         ? "border-sky-600 bg-sky-50 text-sky-800"
                         : "border-sky-100 bg-white text-slate-700 hover:bg-sky-50/60"
                     }`}>
-                    <ShieldCheck className="h-4 w-4" />
-                    <span>Pay on Arrival</span>
+                    <CreditCard className="h-4 w-4 shrink-0" />
+                    <span>Card</span>
                   </button>
                 </div>
 
-                {paymentMethod === "card" && (
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="cardNum"
-                      className="block text-xs font-medium text-slate-600">
-                      Card number
-                    </label>
-                    <input
-                      id="cardNum"
-                      type="text"
-                      value={cardNumber}
-                      onChange={(e) => setCardNumber(e.target.value)}
-                      placeholder="4242 4242 4242 4242"
-                      className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 font-mono text-sm text-slate-900"
-                    />
-                  </div>
+                {paymentMethod === "mpesa" && (
+                  <>
+                    <div className="space-y-1">
+                      <label
+                        htmlFor="mpesaNum"
+                        className="block text-xs font-medium text-slate-600">
+                        M-Pesa mobile number (STK Push)
+                      </label>
+                      <input
+                        id="mpesaNum"
+                        type="tel"
+                        value={mpesaPhone}
+                        onChange={(e) => setMpesaPhone(e.target.value)}
+                        placeholder="+254 712 345 678"
+                        className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 text-sm text-slate-900"
+                      />
+                    </div>
+                    {nightsCount > 0 && (
+                      <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-xs text-sky-900">
+                        <span className="font-semibold">
+                          Charged in Kenyan Shillings (KES):
+                        </span>{" "}
+                        <span className="font-semibold tabular-nums">
+                          KSh{" "}
+                          {Math.max(
+                            1,
+                            Math.round(totalPrice * usdToKesRate)
+                          ).toLocaleString()}
+                        </span>{" "}
+                        <span className="text-slate-600 tabular-nums">
+                          (${totalPrice} USD · 1 USD = {usdToKesRate} KES)
+                        </span>
+                      </div>
+                    )}
+                  </>
                 )}
 
-                {paymentMethod === "mpesa" && (
-                  <div className="space-y-1">
-                    <label
-                      htmlFor="mpesaNum"
-                      className="block text-xs font-medium text-slate-600">
-                      M-Pesa mobile number
-                    </label>
-                    <input
-                      id="mpesaNum"
-                      type="tel"
-                      value={mpesaPhone}
-                      onChange={(e) => setMpesaPhone(e.target.value)}
-                      placeholder="+254 712 345 678"
-                      className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 text-sm text-slate-900"
-                    />
-                  </div>
-                )}
+                {paymentMethod === "card" &&
+                  (cardGatewayConfigured ? (
+                    <div className="rounded-xl border border-sky-200 bg-sky-50/70 px-3.5 py-2.5 text-xs text-slate-700">
+                      You will be redirected to our secure card checkout after
+                      locking your dates.
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <label
+                            htmlFor="cardNum"
+                            className="block text-xs font-medium text-slate-600">
+                            Card number
+                          </label>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCardNumber("4242 4242 4242 4242");
+                              setCardExpiry("12/28");
+                              setCardCvc("424");
+                            }}
+                            className="text-[11px] font-semibold text-sky-700 hover:underline">
+                            Use Visa test card
+                          </button>
+                        </div>
+                        <input
+                          id="cardNum"
+                          type="text"
+                          inputMode="numeric"
+                          value={cardNumber}
+                          onChange={(e) => setCardNumber(e.target.value)}
+                          placeholder="4242 4242 4242 4242"
+                          className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 font-mono text-sm text-slate-900"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="cardExpiry"
+                            className="block text-xs font-medium text-slate-600">
+                            Expiry (MM/YY)
+                          </label>
+                          <input
+                            id="cardExpiry"
+                            type="text"
+                            value={cardExpiry}
+                            onChange={(e) => setCardExpiry(e.target.value)}
+                            placeholder="12/28"
+                            maxLength={7}
+                            className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 font-mono text-sm text-slate-900"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="cardCvc"
+                            className="block text-xs font-medium text-slate-600">
+                            CVC
+                          </label>
+                          <input
+                            id="cardCvc"
+                            type="password"
+                            inputMode="numeric"
+                            value={cardCvc}
+                            onChange={(e) => setCardCvc(e.target.value)}
+                            placeholder="424"
+                            maxLength={4}
+                            className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 font-mono text-sm text-slate-900"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Sandbox card mode active (only last 4 digits are saved).
+                      </p>
+                    </div>
+                  ))}
 
                 <div className="space-y-1">
                   <label
@@ -1471,12 +1882,19 @@ function BookingModal({
                   {submitting
                     ? "Confirming..."
                     : nightsCount > 0
-                    ? paymentMethod === "property"
-                      ? `Confirm reservation ($${totalPrice} due later)`
-                      : `Pay $${totalPrice} & confirm stay`
+                    ? paymentMethod === "mpesa"
+                      ? `Pay KSh ${Math.max(
+                          1,
+                          Math.round(totalPrice * usdToKesRate)
+                        ).toLocaleString()} ($${totalPrice}) & confirm`
+                      : cardGatewayConfigured
+                      ? `Continue to Card Checkout · ${formatPrice(totalPrice)}`
+                      : `Pay ${formatPrice(totalPrice)} & confirm stay`
                     : "Select dates to book"}
                 </button>
               </div>
+            </>
+          )}
             </>
           )}
         </form>
@@ -1536,7 +1954,10 @@ function ReviewsModal({
     try {
       const res = await fetch("/api/reviews", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({
           apartmentName: room.apartmentName,
           roomName: room.roomName,
@@ -1764,12 +2185,15 @@ function QuickMessageModal({
     try {
       const res = await fetch("/api/messages", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(),
+        },
         body: JSON.stringify({
           apartmentName: room.apartmentName,
           roomName: room.roomName,
           guestName: fullName || user?.username || "Guest",
-          guestEmail: user?.email || `${user?.username || "guest"}@sherryhomes.local`,
+          guestEmail: user?.email || `${user?.username || "guest"}@tavanihomes.local`,
           guestAvatar: user?.avatar || "",
           senderRole: "guest",
           senderName: fullName || user?.username || "Guest",

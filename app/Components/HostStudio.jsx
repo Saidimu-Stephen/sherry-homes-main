@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Clock,
   CreditCard,
   Edit3,
   ExternalLink,
@@ -26,9 +27,11 @@ import {
   MapPin,
   MessageSquare,
   Plus,
+  RefreshCw,
   Search,
   Send,
   ShieldCheck,
+  Smartphone,
   Star,
   Trash2,
   Unlock,
@@ -38,10 +41,12 @@ import {
   X,
 } from "lucide-react";
 import {
+  getAuthHeaders,
   saveStudioAuth,
   updateStudioUser,
   useStudioAuth,
 } from "@/app/lib/authClient";
+import { useCurrency } from "@/app/lib/currencyClient";
 import Avatar from "@/app/Components/Avatar";
 
 const BASE_TABS = [
@@ -89,6 +94,7 @@ export default function HostStudio() {
     hydrated: studioHydrated,
     lockStudio,
   } = useStudioAuth();
+  const { formatPrice } = useCurrency();
 
   // Studio Credential Gate Form State
   const [loginIdentifier, setLoginIdentifier] = useState("");
@@ -108,6 +114,7 @@ export default function HostStudio() {
   const [threads, setThreads] = useState([]);
   const [reviews, setReviews] = useState([]);
   const [managers, setManagers] = useState([]);
+  const [gatewayStatus, setGatewayStatus] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const [banner, setBanner] = useState({ type: "", text: "" });
@@ -139,7 +146,7 @@ export default function HostStudio() {
     apartmentName: "",
     location: "",
     keyboxCode: "4829#",
-    wifiName: "SherryHomes-Fiber-5G",
+    wifiName: "TavaniHomes-Fiber-5G",
     wifiPassword: "WelcomeStay2026",
     keyboxInstructions:
       "Smart lockbox beside the main door. Enter the code + # to collect your keycard.",
@@ -222,27 +229,38 @@ export default function HostStudio() {
     async (silent = false) => {
       try {
         if (!silent) setLoading(true);
-        const [aptRes, roomRes, imgRes, bkRes, payRes, msgRes, revRes] =
+        const studioHeaders = getAuthHeaders(true);
+        const [aptRes, roomRes, imgRes, bkRes, payRes, msgRes, revRes, gwRes] =
           await Promise.all([
-            fetch("/api/getApartments"),
+            fetch("/api/getApartments", { headers: studioHeaders }),
             fetch("/api/getAvailableRooms"),
             fetch("/api/getMainImages"),
-            fetch("/api/bookings"),
-            fetch("/api/payments"),
-            fetch("/api/messages"),
+            fetch("/api/bookings", { headers: studioHeaders }),
+            fetch("/api/payments", { headers: studioHeaders }),
+            fetch("/api/messages", { headers: studioHeaders }),
             fetch("/api/reviews"),
+            fetch("/api/payments/status?gateways=true"),
           ]);
 
-        const [aptData, roomData, imgData, bkData, payData, msgData, revData] =
-          await Promise.all([
-            aptRes.ok ? aptRes.json() : [],
-            roomRes.ok ? roomRes.json() : [],
-            imgRes.ok ? imgRes.json() : [],
-            bkRes.ok ? bkRes.json() : [],
-            payRes.ok ? payRes.json() : [],
-            msgRes.ok ? msgRes.json() : [],
-            revRes.ok ? revRes.json() : [],
-          ]);
+        const [
+          aptData,
+          roomData,
+          imgData,
+          bkData,
+          payData,
+          msgData,
+          revData,
+          gwData,
+        ] = await Promise.all([
+          aptRes.ok ? aptRes.json() : [],
+          roomRes.ok ? roomRes.json() : [],
+          imgRes.ok ? imgRes.json() : [],
+          bkRes.ok ? bkRes.json() : [],
+          payRes.ok ? payRes.json() : [],
+          msgRes.ok ? msgRes.json() : [],
+          revRes.ok ? revRes.json() : [],
+          gwRes.ok ? gwRes.json() : null,
+        ]);
 
         const roomList = Array.isArray(roomData) ? roomData : [];
         const threadList = Array.isArray(msgData) ? msgData : [];
@@ -254,6 +272,7 @@ export default function HostStudio() {
         setPayments(Array.isArray(payData) ? payData : []);
         setThreads(threadList);
         setReviews(Array.isArray(revData) ? revData : []);
+        if (gwData?.gateways) setGatewayStatus(gwData.gateways);
 
         setCalendarRoomName((prev) => prev || roomList[0]?.roomName || "");
         setSelectedThreadId((prev) => prev || threadList[0]?._id || null);
@@ -279,10 +298,12 @@ export default function HostStudio() {
     }
   }, [studioHydrated, isStudioUnlocked, loadHostData]);
 
-  // Poll messages lightly while in Messages tab
+  // Poll messages and real-time gateway settlements lightly while active
   useEffect(() => {
-    if (!isStudioUnlocked || activeTab !== "messages") return;
-    const timer = setInterval(() => loadHostData(true), 5000);
+    if (!isStudioUnlocked) return;
+    if (activeTab !== "messages" && activeTab !== "payments") return;
+    const intervalMs = activeTab === "payments" ? 4000 : 5000;
+    const timer = setInterval(() => loadHostData(true), intervalMs);
     return () => clearInterval(timer);
   }, [isStudioUnlocked, activeTab, loadHostData]);
 
@@ -305,7 +326,12 @@ export default function HostStudio() {
           studioOnly: true,
         }),
       });
-      const data = await res.json();
+      let data = {};
+      try {
+        data = await res.json();
+      } catch {
+        data = {};
+      }
       if (!res.ok || !data.success) {
         setLoginError(
           Array.isArray(data.msg)
@@ -316,8 +342,10 @@ export default function HostStudio() {
       }
 
       saveStudioAuth(data.token, data.userData);
+      setLoginIdentifier("");
       setLoginPassword("");
       setActiveTab("overview");
+      showToast("success", "Signed in to Host Studio.");
     } catch {
       setLoginError("Unable to reach authentication server.");
     } finally {
@@ -336,7 +364,10 @@ export default function HostStudio() {
       try {
         await fetch("/api/profile", {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getAuthHeaders(true),
+          },
           body: JSON.stringify({
             email: studioUser.email,
             username: studioUser.username,
@@ -486,7 +517,10 @@ export default function HostStudio() {
     try {
       const res = await fetch("/api/bookings", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(true),
+        },
         body: JSON.stringify({
           checkInDate: new Date(`${selectedDayKey}T00:00:00Z`).toISOString(),
           checkOutDate: new Date(`${endKey}T00:00:00Z`).toISOString(),
@@ -518,7 +552,7 @@ export default function HostStudio() {
       apartmentName: "",
       location: "",
       keyboxCode: "4829#",
-      wifiName: "SherryHomes-Fiber-5G",
+      wifiName: "TavaniHomes-Fiber-5G",
       wifiPassword: "WelcomeStay2026",
       keyboxInstructions:
         "Smart lockbox beside the main door. Enter the code + # to collect your keycard.",
@@ -531,7 +565,7 @@ export default function HostStudio() {
       apartmentName: apt.apartmentName || "",
       location: apt.location || "",
       keyboxCode: apt.keyboxCode || "4829#",
-      wifiName: apt.wifiName || "SherryHomes-Fiber-5G",
+      wifiName: apt.wifiName || "TavaniHomes-Fiber-5G",
       wifiPassword: apt.wifiPassword || "WelcomeStay2026",
       keyboxInstructions:
         apt.keyboxInstructions ||
@@ -551,7 +585,10 @@ export default function HostStudio() {
       const isEdit = aptModal?.mode === "edit";
       const res = await fetch("/api/apartmentDetails", {
         method: isEdit ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(true),
+        },
         body: JSON.stringify(
           isEdit
             ? {
@@ -596,7 +633,10 @@ export default function HostStudio() {
     try {
       const res = await fetch("/api/apartmentDetails", {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(true),
+        },
         body: JSON.stringify({ id }),
       });
       const data = await res.json();
@@ -651,7 +691,10 @@ export default function HostStudio() {
       const isEdit = roomModal?.mode === "edit";
       const res = await fetch("/api/roomDescriptions", {
         method: isEdit ? "PATCH" : "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(true),
+        },
         body: JSON.stringify(
           isEdit
             ? { id: roomModal.data._id, updates: roomForm }
@@ -677,7 +720,10 @@ export default function HostStudio() {
     try {
       const res = await fetch("/api/roomDescriptions", {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(true),
+        },
         body: JSON.stringify({ id }),
       });
       const data = await res.json();
@@ -764,7 +810,10 @@ export default function HostStudio() {
     try {
       const res = await fetch("/api/saveImages", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(true),
+        },
         body: JSON.stringify({
           selectedRoomName: photoModalRoom.roomName,
           mainImage: photoMainUrl.trim(),
@@ -792,7 +841,10 @@ export default function HostStudio() {
     try {
       const res = await fetch("/api/bookings", {
         method: "DELETE",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(true),
+        },
         body: JSON.stringify({ id }),
       });
       const data = await res.json();
@@ -816,7 +868,10 @@ export default function HostStudio() {
     try {
       const res = await fetch("/api/payments", {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(true),
+        },
         body: JSON.stringify({
           paymentId,
           action,
@@ -842,7 +897,10 @@ export default function HostStudio() {
       try {
         await fetch("/api/messages", {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...getAuthHeaders(true),
+          },
           body: JSON.stringify({ threadId: thread._id, role: "host" }),
         });
         setThreads((prev) =>
@@ -864,7 +922,10 @@ export default function HostStudio() {
     try {
       const res = await fetch("/api/messages", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...getAuthHeaders(true),
+        },
         body: JSON.stringify({
           threadId: activeThread._id,
           senderRole: "host",
@@ -1048,7 +1109,7 @@ export default function HostStudio() {
             </div>
           )}
 
-          <form onSubmit={handleStudioSignIn} className="space-y-4">
+          <form onSubmit={handleStudioSignIn} className="space-y-4" noValidate>
             <div className="space-y-1.5">
               <label
                 htmlFor="studio-username"
@@ -1325,7 +1386,7 @@ export default function HostStudio() {
                       Collected Revenue
                     </p>
                     <p className="mt-1 font-display text-2xl font-semibold text-emerald-700 tabular-nums sm:text-3xl">
-                      ${paymentSummary.collected}
+                      {formatPrice(paymentSummary.collected)}
                     </p>
                   </div>
                   <div className="rounded-xl border border-sky-200/80 bg-white p-4 sm:p-5">
@@ -1429,7 +1490,7 @@ export default function HostStudio() {
                                 )}
                               </td>
                               <td className="px-5 py-3 text-right font-medium text-slate-900 tabular-nums">
-                                ${bk.totalPrice || 0}
+                                {formatPrice(bk.totalPrice || 0)}
                               </td>
                             </tr>
                           ))}
@@ -2017,7 +2078,7 @@ export default function HostStudio() {
                                   {room.roomName}
                                 </h3>
                                 <span className="text-sm font-semibold text-slate-900 tabular-nums">
-                                  ${room.price}/nt
+                                  {formatPrice(room.price)}/nt
                                 </span>
                               </div>
                               <p className="text-xs text-slate-500 tabular-nums">
@@ -2134,7 +2195,7 @@ export default function HostStudio() {
                               )}
                             </td>
                             <td className="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums">
-                              {bk.isBlocked ? "—" : `$${bk.totalPrice || 0}`}
+                              {bk.isBlocked ? "—" : formatPrice(bk.totalPrice || 0)}
                             </td>
                             <td className="px-5 py-3.5 text-right">
                               <button
@@ -2165,7 +2226,7 @@ export default function HostStudio() {
                       Collected Revenue
                     </p>
                     <p className="mt-1 font-display text-2xl font-semibold text-emerald-700 tabular-nums">
-                      ${paymentSummary.collected}
+                      {formatPrice(paymentSummary.collected)}
                     </p>
                   </div>
                   <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-5">
@@ -2173,7 +2234,7 @@ export default function HostStudio() {
                       Awaiting Host Verification
                     </p>
                     <p className="mt-1 font-display text-2xl font-semibold text-amber-800 tabular-nums">
-                      {paymentSummary.awaitingCount} (${paymentSummary.awaitingAmount})
+                      {paymentSummary.awaitingCount} ({formatPrice(paymentSummary.awaitingAmount)})
                     </p>
                   </div>
                   <div className="rounded-xl border border-sky-200/80 bg-white p-5">
@@ -2181,7 +2242,7 @@ export default function HostStudio() {
                       Pending Payment
                     </p>
                     <p className="mt-1 font-display text-2xl font-semibold text-slate-900 tabular-nums">
-                      ${paymentSummary.pending}
+                      {formatPrice(paymentSummary.pending)}
                     </p>
                   </div>
                   <div className="rounded-xl border border-sky-200/80 bg-white p-5">
@@ -2189,8 +2250,84 @@ export default function HostStudio() {
                       Refunded Total
                     </p>
                     <p className="mt-1 font-display text-2xl font-semibold text-rose-700 tabular-nums">
-                      ${paymentSummary.refunded}
+                      {formatPrice(paymentSummary.refunded)}
                     </p>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-sky-200/80 bg-white p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Active Payment Gateways
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        M-Pesa STK Push and Card payments settle automatically via verified webhooks (1 USD = {gatewayStatus?.usdToKesRate || 129} KES).
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => loadHostData(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 py-1.5 text-xs font-semibold text-sky-800 hover:bg-sky-100">
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>Refresh feed</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {[
+                      {
+                        key: "mpesa",
+                        name: "M-Pesa Daraja",
+                        subtitle: gatewayStatus?.mpesa?.env || "sandbox",
+                        icon: Smartphone,
+                        ready: Boolean(gatewayStatus?.mpesa?.configured),
+                        badge: gatewayStatus?.mpesa?.configured
+                          ? "Live Ready"
+                          : "Needs API Keys",
+                      },
+                      {
+                        key: "card",
+                        name: "Card Payments",
+                        subtitle:
+                          gatewayStatus?.card?.provider === "stripe"
+                            ? `Stripe · ${gatewayStatus?.card?.env || "sandbox"}`
+                            : gatewayStatus?.card?.provider === "paystack"
+                            ? `Paystack · ${gatewayStatus?.card?.env || "sandbox"}`
+                            : "Sandbox Test Card Mode",
+                        icon: CreditCard,
+                        ready: Boolean(gatewayStatus?.card?.configured),
+                        badge: gatewayStatus?.card?.configured
+                          ? "Live Ready"
+                          : "Test Mode",
+                      },
+                    ].map((gw) => {
+                      const GwIcon = gw.icon;
+                      return (
+                        <div
+                          key={gw.key}
+                          className="flex items-center justify-between rounded-xl border border-sky-100 bg-sky-50/40 px-3.5 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <GwIcon className="h-4 w-4 text-sky-700" />
+                            <div>
+                              <p className="text-xs font-semibold text-slate-900">
+                                {gw.name}
+                              </p>
+                              <p className="text-[11px] uppercase text-slate-500">
+                                {gw.subtitle}
+                              </p>
+                            </div>
+                          </div>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                              gw.ready
+                                ? "bg-emerald-100 text-emerald-800"
+                                : "bg-amber-100 text-amber-900"
+                            }`}>
+                            {gw.badge}
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -2252,7 +2389,12 @@ export default function HostStudio() {
                           {filteredPayments.map((pay) => (
                             <tr key={pay._id} className="hover:bg-sky-50/40">
                               <td className="px-5 py-3.5 font-mono text-xs text-slate-700">
-                                {pay.reference}
+                                <div>{pay.reference}</div>
+                                {pay.externalTransactionId && (
+                                  <div className="text-[11px] font-semibold text-emerald-700">
+                                    TX: {pay.externalTransactionId}
+                                  </div>
+                                )}
                               </td>
                               <td className="px-5 py-3.5">
                                 <div className="flex items-center gap-2.5">
@@ -2271,8 +2413,14 @@ export default function HostStudio() {
                                   </div>
                                 </div>
                               </td>
-                              <td className="px-5 py-3.5 text-xs uppercase text-slate-600">
-                                {pay.method}
+                              <td className="px-5 py-3.5 text-xs text-slate-700">
+                                <span className="font-semibold">
+                                  {pay.method === "mpesa"
+                                    ? "M-Pesa"
+                                    : pay.method === "card"
+                                    ? "Card"
+                                    : pay.method || "Card"}
+                                </span>
                                 {pay.last4 ? ` ·••${pay.last4}` : ""}
                               </td>
                               <td className="px-5 py-3.5 text-xs">
@@ -2302,7 +2450,16 @@ export default function HostStudio() {
                                 )}
                               </td>
                               <td className="px-5 py-3.5 text-right font-semibold text-slate-900 tabular-nums">
-                                ${pay.amount}
+                                <div>{formatPrice(pay.amount || 0)}</div>
+                                {pay.chargedCurrency === "KES" &&
+                                  Number(pay.chargedAmount) > 0 && (
+                                    <div className="text-[11px] font-medium text-slate-500">
+                                      KSh{" "}
+                                      {Number(
+                                        pay.chargedAmount
+                                      ).toLocaleString()}
+                                    </div>
+                                  )}
                               </td>
                               <td className="px-5 py-3.5 text-right">
                                 <div className="inline-flex flex-wrap justify-end gap-1.5">
@@ -2741,7 +2898,7 @@ export default function HostStudio() {
                       onChange={(e) =>
                         setAptForm((p) => ({ ...p, wifiName: e.target.value }))
                       }
-                      placeholder="e.g. Sherry-Fiber-5G"
+                      placeholder="e.g. TavaniHomes-Fiber-5G"
                       className="min-h-[40px] w-full rounded-xl border border-sky-200 bg-white px-3 py-1.5 text-sm"
                     />
                   </div>
@@ -3228,7 +3385,7 @@ export default function HostStudio() {
                     onChange={(e) =>
                       setManagerForm((p) => ({ ...p, email: e.target.value }))
                     }
-                    placeholder="manager@sherryhomes.com"
+                    placeholder="manager@tavanihomes.com"
                     className="min-h-[42px] w-full rounded-xl border border-sky-200 px-3 py-2 text-sm"
                     required
                   />

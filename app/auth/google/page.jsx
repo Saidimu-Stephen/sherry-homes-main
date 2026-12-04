@@ -65,7 +65,7 @@ export default function GoogleAuthPage() {
   return (
     <AuthShell
       title="Continue with Google"
-      subtitle="Connect your Google account for one-tap access to SherryHomes."
+      subtitle="Connect your Google account for one-tap access to TavaniHomes."
       footerLink={{
         prompt: "Prefer email and password?",
         label: "Back to Sign in",

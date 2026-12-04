@@ -5,16 +5,25 @@ import { getStore } from "@/app/lib/store";
 import ApartmentDetails from "../../models/apartment";
 import Room from "../../models/roomDetails";
 import mongoose from "mongoose";
+import { getRequestSessionUser, isHostOrAdmin } from "@/app/lib/serverAuth";
 import { NextResponse } from "next/server";
 
 export async function POST(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!isHostOrAdmin(sessionUser)) {
+      return NextResponse.json(
+        { msg: "Host Studio authorization required.", success: false },
+        { status: sessionUser ? 403 : 401 }
+      );
+    }
+
     const {
       apartmentName,
       location,
       keyboxCode = "4829#",
       keyboxInstructions = "Smart lockbox beside main door. Enter code + # to collect keycard.",
-      wifiName = "SherryHomes-Fiber-5G",
+      wifiName = "TavaniHomes-Fiber-5G",
       wifiPassword = "WelcomeStay2026",
       hostName = "Stephen Saidimu",
       hostEmail = "stevensaidimu@gmail.com",
@@ -98,6 +107,14 @@ export async function POST(req) {
 
 export async function PATCH(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!isHostOrAdmin(sessionUser)) {
+      return NextResponse.json(
+        { msg: "Host Studio authorization required.", success: false },
+        { status: sessionUser ? 403 : 401 }
+      );
+    }
+
     const {
       id,
       apartmentName,
@@ -195,6 +212,14 @@ export async function PATCH(req) {
 
 export async function DELETE(req) {
   try {
+    const sessionUser = await getRequestSessionUser(req);
+    if (!isHostOrAdmin(sessionUser)) {
+      return NextResponse.json(
+        { msg: "Host Studio authorization required.", success: false },
+        { status: sessionUser ? 403 : 401 }
+      );
+    }
+
     const { id } = await req.json();
     if (!id) {
       return NextResponse.json(

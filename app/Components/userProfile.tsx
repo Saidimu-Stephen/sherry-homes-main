@@ -13,7 +13,11 @@ import {
   Camera,
   Lock,
 } from "lucide-react";
-import { updateStoredUser, useAuthUser } from "@/app/lib/authClient";
+import {
+  getAuthHeaders,
+  updateStoredUser,
+  useAuthUser,
+} from "@/app/lib/authClient";
 import Avatar from "@/app/Components/Avatar";
 
 interface UserProfileProps {
@@ -58,9 +62,13 @@ function UserProfile({ onProfileClick }: UserProfileProps) {
       const dataUrl = reader.result;
       setSavingPhoto(true);
       try {
+        const authHeaders = getAuthHeaders() as Record<string, string>;
         const res = await fetch("/api/profile", {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders,
+          },
           body: JSON.stringify({
             email: user.email,
             username: user.username,
@@ -81,7 +89,16 @@ function UserProfile({ onProfileClick }: UserProfileProps) {
     reader.readAsDataURL(file);
   };
 
-  if (!hydrated || !user) {
+  if (!hydrated) {
+    return (
+      <div
+        aria-hidden="true"
+        className="h-10 w-24 animate-pulse rounded-lg border border-sky-100 bg-sky-50/80 shrink-0"
+      />
+    );
+  }
+
+  if (!user) {
     return (
       <Link
         href="/login"
